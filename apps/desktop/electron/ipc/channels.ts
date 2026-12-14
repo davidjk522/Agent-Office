@@ -1,6 +1,6 @@
-import type { ActionResult, EngineCommand, EngineState, MockTrigger, StatsReport } from "@agent-office/core";
+import type { ActionResult, ControlState, EngineCommand, EngineState, MockTrigger, StatsReport } from "@agent-office/core";
 import type { HookStatus } from "@agent-office/adapters/claude-code/installer";
-import type { AgentEvent, EventQuery, Office } from "@agent-office/shared";
+import type { AgentEvent, CommandResult, EventQuery, Office } from "@agent-office/shared";
 
 export const CHANNELS = {
   init: "office:init",
@@ -9,6 +9,8 @@ export const CHANNELS = {
   mock: "office:mock",
   claude: "office:claude",
   stats: "office:stats",
+  control: "office:control",
+  controlState: "office:control-state",
   state: "office:state",
   events: "office:events",
   notice: "office:notice",
@@ -39,6 +41,7 @@ export type InitialState = {
   /** The latest stored events, oldest first. */
   recentEvents: AgentEvent[];
   mock: MockStatus;
+  control: ControlState;
   server: ServerStatus;
   notice: string | null;
 };
@@ -51,6 +54,9 @@ export type PreloadApi = {
   mock(command: MockCommand): Promise<MockStatus>;
   claude(command: IntegrationCommand): Promise<ClaudeStatus>;
   stats(): Promise<StatsReport>;
+  /** Issues a command to an agent. Resolves when it has been sent, not when it is done. */
+  control(request: unknown): Promise<CommandResult>;
+  onControl(listener: (state: ControlState) => void): () => void;
   onState(listener: (update: StateUpdate) => void): () => void;
   onEvents(listener: (events: AgentEvent[]) => void): () => void;
   onNotice(listener: (message: string) => void): () => void;

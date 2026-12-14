@@ -11,7 +11,7 @@ import { createInterface } from "node:readline";
  * This file depends only on Node built-ins so it can be bundled into a single script.
  */
 
-export type PostResult = { ok: true } | { ok: false; error: string };
+export type PostResult = { ok: true; data?: unknown } | { ok: false; error: string };
 export type Post = (path: string, body: unknown) => Promise<PostResult>;
 
 export type McpDeps = {
@@ -73,9 +73,33 @@ export const TOOLS = [
       required: ["fromAgentId", "toAgentId", "taskId"],
     },
   },
+  {
+    name: "checkAssignedTasks",
+    description:
+      "Ask Agent Office whether its user has assigned new tasks to this agent. Returns the waiting tasks, most urgent first, and tells Agent Office that this agent accepts task assignments. Each task is returned once.",
+    inputSchema: {
+      type: "object",
+      properties: { agentId: agentId("Id of the agent asking for its tasks.") },
+      required: ["agentId"],
+    },
+  },
+  {
+    name: "reportCommandStatus",
+    description:
+      "Tell Agent Office what became of a task or command received from checkAssignedTasks: accepted, running, completed or failed. This only records the status.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        commandId: text("The commandId returned by checkAssignedTasks."),
+        status: { type: "string", enum: ["accepted", "running", "completed", "failed"], description: "What happened to the command." },
+        message: text("Optional short explanation, for example why it failed."),
+      },
+      required: ["commandId", "status"],
+    },
+  },
 ] as const;
 
-type ToolName = (typeof TOOLS)[number]["name"];
+type ToolName = "reportTaskStarted" | "reportTaskCompleted" | "reportDelegation";
 
 function readArguments(tool: (typeof TOOLS)[number], raw: unknown): Record<string, string> | string {
   const input = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
@@ -154,6 +178,29 @@ export async function handleMessage(message: unknown, deps: McpDeps): Promise<Js
       const args = readArguments(tool, params?.arguments);
       if (typeof args === "string") return toolResult(args, true);
 
+      if (tool.name === "checkAssignedTasks") {
+        const polled = await deps.post(`/agents/${encodeURIComponent(args.agentId as string)}/commands/poll`, { supports: ["assignTask"] });
+        if (!polled.ok) return toolResult(`No tasks could be fetched: ${polled.error}`);
+        const commands = ((polled.data as { commands?: unknown } | undefined)?.commands ?? []) as Array<Record<string, unknown>>;
+        if (commands.length === 0) return toolResult("No new tasks are waiting.");
+        return toolResult(
+          [
+            "Tasks assigned in Agent Office. For each one, call reportCommandStatus with its commandId when you accept, start, finish or fail it:",
+            ...commands.map((command) => JSON.stringify({ commandId: command.id, taskId: command.taskId, priority: command.priority, description: command.description })),
+          ].join("\n"),
+        );
+      }
+      if (tool.name === "reportCommandStatus") {
+        if (!["accepted", "running", "completed", "failed"].includes(args.status as string)) {
+          return toolResult('"status" must be accepted, running, completed or failed.', true);
+        }
+        const reported = await deps.post(`/commands/${encodeURIComponent(args.commandId as string)}/status`, {
+          status: args.status,
+          ...(args.message ? { message: args.message } : {}),
+        });
+        return toolResult(reported.ok ? "Recorded in Agent Office." : `Not recorded: ${reported.error}`);
+      }
+
       const report = toReport(tool.name, args, deps);
       const result = await deps.post(report.path, report.body);
       // An unreachable Agent Office is not the agent's problem, so it is not reported as a tool error.
@@ -211,7 +258,7 @@ export function createPoster(connectionFile: string = defaultConnectionFile(), t
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(timeoutMs),
       });
-      if (response.ok) return { ok: true };
+      if (response.ok) return { ok: true, data: await response.json().catch(() => undefined) };
       const detail = (await response.json().catch(() => null)) as { error?: string } | null;
       return { ok: false, error: detail?.error ?? `Agent Office answered ${response.status}.` };
     } catch {

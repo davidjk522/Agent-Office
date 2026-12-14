@@ -74,7 +74,8 @@ export function FeedPanel() {
 function EventsView() {
   const events = useOfficeStore((state) => state.events);
   const agents = useOfficeStore((state) => state.agents);
-  const [agentFilter, setAgentFilter] = useState("");
+  const agentFilter = useOfficeStore((state) => state.feedAgent);
+  const setAgentFilter = (feedAgent: string) => useOfficeStore.setState({ feedAgent });
   const [typeFilter, setTypeFilter] = useState("");
   const [search, setSearch] = useState("");
   const [replayRange, setReplayRange] = useState("300000");

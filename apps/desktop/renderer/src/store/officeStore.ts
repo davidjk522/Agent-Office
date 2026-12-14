@@ -1,11 +1,12 @@
 import { create } from "zustand";
-import type { ActionResult, EngineCommand, EngineState, Issue, StatsReport } from "@agent-office/core";
+import type { ActionResult, ControlState, EngineCommand, EngineState, Issue, StatsReport } from "@agent-office/core";
 import {
   DEFAULT_SETTINGS,
   type Agent,
   type AgentConnection,
   type AgentEvent,
   type AgentSession,
+  type CommandResult,
   type FurnitureRotation,
   type FurnitureType,
   type Office,
@@ -32,6 +33,8 @@ declare global {
 }
 
 export type { ActionResult };
+
+export type PanelTab = "team" | "inspector" | "feed" | "office" | "stats" | "setup";
 
 export type BuildTool = "select" | "place" | "room" | "delete";
 
@@ -76,6 +79,12 @@ type OfficeState = {
   /** Draw the organizational hierarchy between desks. */
   showHierarchy: boolean;
   build: BuildState;
+  /** User tasks, commands and what each agent's integration can do. */
+  control: ControlState;
+  /** The side panel tab that is showing. */
+  tab: PanelTab;
+  /** The agent the feed is filtered to; "" shows all. */
+  feedAgent: string;
   /** Set while a recorded history is replayed instead of live activity. */
   replay: ReplayStatus | null;
   mockRunning: boolean;
@@ -95,6 +104,10 @@ type OfficeState = {
   selectAgent(agentId: string | null, additive?: boolean): void;
   selectAgents(agentIds: string[]): void;
   setBuild(change: Partial<BuildState>): void;
+  /** Shows a side panel tab, optionally with the feed filtered to one agent. */
+  openTab(tab: PanelTab, feedAgent?: string): void;
+  /** Sends a command for an agent. Resolves once it is sent; the outcome arrives in `control`. */
+  sendControl(request: Record<string, unknown> & { action: string }): Promise<CommandResult>;
   dismissNotice(): void;
 };
 
@@ -161,6 +174,9 @@ export const useOfficeStore = create<OfficeState>((set, get) => {
     showHierarchy: false,
     build: { active: false, tool: "select", furnitureType: "plant", rotation: 0, roomCategory: "general", selection: null, message: null },
     replay: null,
+    control: { tasks: [], commands: [], capabilities: {} },
+    tab: "team",
+    feedAgent: "",
     mockRunning: false,
     server: null,
     notice: null,
@@ -176,11 +192,13 @@ export const useOfficeStore = create<OfficeState>((set, get) => {
         api.onState(applyState);
         api.onEvents(applyEvents);
         api.onNotice((notice) => set({ notice }));
+        api.onControl((control) => set({ control }));
         const initial = await api.init();
         applyState(initial.state);
         set({
           events: initial.recentEvents,
           mockRunning: initial.mock.running,
+          control: initial.control,
           server: initial.server,
           notice: initial.notice,
         });
@@ -261,6 +279,20 @@ export const useOfficeStore = create<OfficeState>((set, get) => {
       const current = get().selectedAgentIds;
       const next = current.includes(agentId) ? current.filter((id) => id !== agentId) : [...current, agentId];
       set({ selectedAgentIds: next, selectedAgentId: next.at(-1) ?? null });
+    },
+
+    openTab(tab, feedAgent) {
+      set(feedAgent === undefined ? { tab } : { tab, feedAgent });
+    },
+
+    async sendControl(request) {
+      const api = window.agentOffice;
+      if (!api) return { status: "failed", message: NO_SHELL };
+      try {
+        return await api.control(request);
+      } catch (error) {
+        return { status: "failed", message: describe(error) };
+      }
     },
 
     setBuild(change) {

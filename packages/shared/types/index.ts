@@ -8,6 +8,14 @@ import type {
   AgentStatusSchema,
 } from "../schemas/agent";
 import type {
+  AgentCapabilitiesSchema,
+  AgentCommandSchema,
+  CommandKindSchema,
+  CommandStatusSchema,
+  TaskPrioritySchema,
+  UserTaskSchema,
+} from "../schemas/control";
+import type {
   AgentConnectionSchema,
   AgentEventSchema,
   AgentEventTypeSchema,
@@ -50,6 +58,15 @@ export type Task = z.infer<typeof TaskSchema>;
 export type Settings = z.infer<typeof SettingsSchema>;
 export type EventQuery = z.infer<typeof EventQuerySchema>;
 export type DiscoveredAgent = z.infer<typeof DiscoveredAgentSchema>;
+
+export type TaskPriority = z.infer<typeof TaskPrioritySchema>;
+export type UserTask = z.infer<typeof UserTaskSchema>;
+export type AgentCapabilities = z.infer<typeof AgentCapabilitiesSchema>;
+export type CommandKind = z.infer<typeof CommandKindSchema>;
+export type CommandStatus = z.infer<typeof CommandStatusSchema>;
+export type AgentCommand = z.infer<typeof AgentCommandSchema>;
+/** The outcome of issuing a command, as far as it is known when the call returns. */
+export type CommandResult = { status: CommandStatus; message?: string; commandId?: string; taskId?: string };
 
 export type Point = z.infer<typeof PointSchema>;
 export type Bounds = z.infer<typeof BoundsSchema>;

@@ -6,10 +6,12 @@ import {
   OfficeSnapshotSchema,
   SettingsSchema,
   TaskSchema,
+  UserTaskSchema,
   type AgentEvent,
   type EventQuery,
   type OfficeSnapshot,
   type Settings,
+  type UserTask,
 } from "@agent-office/shared";
 import type { EngineStorage, RuntimeRecords } from "@agent-office/core";
 
@@ -127,6 +129,16 @@ CREATE TABLE IF NOT EXISTS tasks (
   source_session_id TEXT NOT NULL,
   started_at INTEGER NOT NULL,
   ended_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS user_tasks (
+  id TEXT PRIMARY KEY,
+  agent_id TEXT NOT NULL,
+  description TEXT NOT NULL,
+  priority TEXT NOT NULL,
+  status TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  started_at INTEGER,
+  completed_at INTEGER
 );
 CREATE TABLE IF NOT EXISTS connections (
   id TEXT PRIMARY KEY,
@@ -452,6 +464,35 @@ export class OfficeStore implements EngineStorage {
       const insertConnection = this.db.prepare("INSERT INTO connections VALUES (?, ?, ?, ?, ?, ?)");
       for (const c of records.connections) {
         insertConnection.run(c.id, c.fromAgentId, c.toAgentId, c.type, c.lastInteractionAt ?? null, c.interactionCount ?? null);
+      }
+    });
+  }
+
+  loadUserTasks(): UserTask[] {
+    const rows = this.db.prepare("SELECT * FROM user_tasks ORDER BY created_at, rowid").all() as Row[];
+    return rows.flatMap((row) => {
+      const parsed = UserTaskSchema.safeParse(
+        compact({
+          id: row.id,
+          agentId: row.agent_id,
+          description: row.description,
+          priority: row.priority,
+          status: row.status,
+          createdAt: row.created_at,
+          startedAt: optionalNumber(row.started_at),
+          completedAt: optionalNumber(row.completed_at),
+        }),
+      );
+      return parsed.success ? [parsed.data] : [];
+    });
+  }
+
+  saveUserTasks(tasks: readonly UserTask[]): void {
+    this.transaction(() => {
+      this.db.exec("DELETE FROM user_tasks");
+      const insert = this.db.prepare("INSERT INTO user_tasks VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+      for (const t of tasks) {
+        insert.run(t.id, t.agentId, t.description, t.priority, t.status, t.createdAt, t.startedAt ?? null, t.completedAt ?? null);
       }
     });
   }

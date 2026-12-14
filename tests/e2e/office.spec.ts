@@ -373,6 +373,78 @@ test("replays history and supports statistics, customization and layout editing"
   expect(problems).toEqual([]);
 });
 
+test("issues commands only where the agent supports them and reports what really happened", async ({}, testInfo) => {
+  const page = await launch();
+  await page.getByRole("button", { name: "Sample team", exact: true }).click();
+  await expect(page.getByTestId("team-summary")).toContainText("5 agents");
+  const connection = JSON.parse(readFileSync(path.join(userData, "home", "connection.json"), "utf8")) as { port: number; token: string };
+  const post = async (route: string, body: unknown) => {
+    const response = await fetch(`http://127.0.0.1:${connection.port}${route}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${connection.token}`, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return (await response.json()) as { commands?: Array<{ id: string; taskId: string; description: string }> };
+  };
+  const character = (agentId: string) => page.evaluate((id) => window.__agentOfficeDebug?.character(id) ?? null, agentId);
+
+  // Right-click the coder's character: the menu lists the actions and marks the unsupported ones.
+  type Rooms = { office: { rooms: Array<{ id: string; bounds: { x: number; y: number; width: number } }> } };
+  const room = (await api<Rooms>("/office")).office.rooms.find((candidate) => candidate.id === "room-development")!;
+  const rect = (await page.evaluate(() => window.__agentOfficeDebug?.roomRect("room-development") ?? null))!;
+  const size = rect.width / room.bounds.width;
+  const coder = (await character("coder"))!;
+  await page.mouse.click(rect.x + (coder.x - room.bounds.x + 0.5) * size, rect.y + (coder.y - room.bounds.y + 0.4) * size, { button: "right" });
+  const menu = page.getByTestId("agent-menu");
+  await expect(menu).toContainText("Coding Agent");
+  await expect(menu.getByRole("menuitem", { name: /Pause agent/ })).toBeDisabled();
+  await expect(menu.getByRole("menuitem", { name: /Assign task/ })).toBeDisabled();
+  await expect(menu.getByRole("menuitem", { name: /Walk character to the meeting room/ })).toBeEnabled();
+  await menu.getByRole("menuitem", { name: "View activity history" }).click();
+  await expect(menu).toHaveCount(0);
+  await expect(page.getByLabel("Filter by agent")).toHaveValue("coder");
+
+  // Nothing can be sent to an agent that is not listening, and the panel says why.
+  await page.getByRole("tab", { name: "Agent" }).click();
+  const commands = page.getByTestId("agent-commands");
+  await expect(page.getByTestId("commands-unsupported")).toContainText("not listening for commands");
+  await expect(commands.getByRole("button", { name: "Assign task" })).toBeDisabled();
+
+  // The agent starts listening (this is what a real agent's poll does), and assignment becomes possible.
+  await post("/agents/coder/commands/poll", { supports: ["assignTask"] });
+  await expect(page.getByTestId("commands-unsupported")).toHaveCount(0);
+  await commands.getByLabel("Task description").fill("Fix the login redirect");
+  await commands.getByLabel("Task priority").selectOption("high");
+  await commands.getByRole("button", { name: "Assign task" }).click();
+  await expect(page.getByTestId("command-status").first()).toContainText("Sent, waiting for the agent to answer");
+  await expect(page.getByTestId("task-status").first()).toHaveText("waiting for pickup");
+  // The command is only on its way: the character must not act as if the agent were working.
+  expect(await character("coder")).toMatchObject({ status: "unknown", action: "sitting" });
+  await page.screenshot({ path: testInfo.outputPath("command-pending.png") });
+
+  const polled = await post("/agents/coder/commands/poll", { supports: ["assignTask"] });
+  expect(polled.commands).toMatchObject([{ description: "Fix the login redirect" }]);
+  const command = polled.commands![0]!;
+  await post(`/commands/${command.id}/status`, { status: "accepted" });
+  await expect(page.getByTestId("task-status").first()).toHaveText("accepted");
+  await post("/events/custom", { type: "task.started", agentId: "coder", taskId: command.taskId, payload: { taskTitle: "Fix the login redirect" } });
+  await expect(page.getByTestId("task-status").first()).toHaveText("running");
+  await expect.poll(() => character("coder")).toMatchObject({ status: "working" });
+  await post(`/commands/${command.id}/status`, { status: "failed", message: "Tests are red" });
+  await expect(page.getByTestId("command-status").first()).toContainText("Failed");
+  await expect(page.getByTestId("command-log")).toContainText("Tests are red");
+  await expect(page.getByTestId("task-status").first()).toHaveText("failed");
+
+  // A Claude Code session can be watched but not commanded.
+  await post("/events/claude", { hook_event_name: "SessionStart", session_id: "cmd00000-aaaa-bbbb-cccc-000000000002", cwd: "/w/shop" });
+  await expect(page.getByTestId("team-summary")).toContainText("6 agents");
+  await page.getByRole("tab", { name: "Team" }).click();
+  await page.locator('li[data-agent-id="claude-cmd00000-aaa"] .agent-main').click();
+  await expect(page.getByTestId("commands-unsupported")).toContainText("hooks, which are one-way");
+  await expect(page.getByTestId("agent-commands").getByRole("button", { name: "Pause agent" })).toBeDisabled();
+  expect(problems).toEqual([]);
+});
+
 test("builds furniture and rooms that survive regeneration and a restart", async ({}, testInfo) => {
   type Layout = {
     office: {

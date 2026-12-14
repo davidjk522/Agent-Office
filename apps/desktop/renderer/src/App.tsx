@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { AgentContextMenu } from "./components/AgentContextMenu";
 import sampleTeam from "../../../../examples/sample-team.json";
 import { FeedPanel } from "./components/FeedPanel";
 import { InspectorPanel } from "./components/InspectorPanel";
@@ -8,7 +9,7 @@ import { SetupPanel } from "./components/SetupPanel";
 import { StatsPanel } from "./components/StatsPanel";
 import { TeamPanel } from "./components/TeamPanel";
 import { OfficeView } from "./game/OfficeView";
-import { useOfficeStore } from "./store/officeStore";
+import { useOfficeStore, type PanelTab } from "./store/officeStore";
 
 const PANEL_WIDTH = 400;
 const TABS = [
@@ -18,8 +19,7 @@ const TABS = [
   ["office", "Office"],
   ["stats", "Stats"],
   ["setup", "Setup"],
-] as const;
-type Tab = (typeof TABS)[number][0];
+] as const satisfies ReadonlyArray<readonly [PanelTab, string]>;
 
 export function App() {
   const hydrated = useOfficeStore((state) => state.hydrated);
@@ -30,7 +30,8 @@ export function App() {
   const replaying = useOfficeStore((state) => state.replay !== null);
   const building = useOfficeStore((state) => state.build.active);
   const [panelOpen, setPanelOpen] = useState(true);
-  const [tab, setTab] = useState<Tab>("team");
+  const tab = useOfficeStore((state) => state.tab);
+  const setTab = useOfficeStore.getState().openTab;
 
   useEffect(() => {
     void useOfficeStore.getState().hydrate();
@@ -113,6 +114,8 @@ export function App() {
           </div>
         </aside>
       )}
+
+      <AgentContextMenu />
 
       {notice && (
         <div className="notice" role="alert">

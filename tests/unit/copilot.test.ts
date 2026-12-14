@@ -239,14 +239,20 @@ describe("MCP server", () => {
   const call = (name: string, args: unknown, using: McpDeps, id = 1) =>
     handleMessage({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } }, using);
 
-  it("speaks the MCP handshake and lists exactly the three reporting tools", async () => {
+  it("speaks the MCP handshake and lists its tools", async () => {
     const using = deps("custom");
     const init = await handleMessage({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26" } }, using);
     expect(init).toMatchObject({ id: 1, result: { protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "agent-office" } } });
     expect(await handleMessage({ jsonrpc: "2.0", method: "notifications/initialized" }, using)).toBeNull();
     expect(await handleMessage({ jsonrpc: "2.0", id: 2, method: "ping" }, using)).toMatchObject({ result: {} });
     const list = (await handleMessage({ jsonrpc: "2.0", id: 3, method: "tools/list" }, using)) as { result: { tools: typeof TOOLS } };
-    expect(list.result.tools.map((tool) => tool.name)).toEqual(["reportTaskStarted", "reportTaskCompleted", "reportDelegation"]);
+    expect(list.result.tools.map((tool) => tool.name)).toEqual([
+      "reportTaskStarted",
+      "reportTaskCompleted",
+      "reportDelegation",
+      "checkAssignedTasks",
+      "reportCommandStatus",
+    ]);
     expect(await handleMessage({ jsonrpc: "2.0", id: 4, method: "resources/list" }, using)).toMatchObject({ error: { code: -32601 } });
   });
 

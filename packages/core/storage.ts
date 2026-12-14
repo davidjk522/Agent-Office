@@ -6,6 +6,7 @@ import type {
   OfficeSnapshot,
   Settings,
   Task,
+  UserTask,
 } from "@agent-office/shared";
 
 export type RuntimeRecords = {
@@ -28,6 +29,9 @@ export interface EngineStorage {
   /** Deletes events older than `olderThan` and all but the newest `maxCount`. Returns how many were deleted. */
   pruneEvents(olderThan: number, maxCount: number): number;
   clearEvents(): void;
+  /** Tasks the user assigned to agents from Agent Office. */
+  loadUserTasks(): UserTask[];
+  saveUserTasks(tasks: readonly UserTask[]): void;
 }
 
 /** Keeps everything in memory. Used in tests and when the database cannot be opened. */
@@ -36,6 +40,15 @@ export class MemoryStorage implements EngineStorage {
   private runtime: RuntimeRecords = { sessions: [], tasks: [], connections: [] };
   private settings: Partial<Settings> = {};
   private events: AgentEvent[] = [];
+  private userTasks: UserTask[] = [];
+
+  loadUserTasks(): UserTask[] {
+    return structuredClone(this.userTasks);
+  }
+
+  saveUserTasks(tasks: readonly UserTask[]): void {
+    this.userTasks = structuredClone([...tasks]);
+  }
 
   loadSnapshot(): OfficeSnapshot | null {
     return this.snapshot && structuredClone(this.snapshot);

@@ -1,5 +1,9 @@
 import {
+  AgentControl,
+  CommandQueueAdapter,
   EventGateway,
+  ObserveOnlyControlAdapter,
+  type ControlState,
   MOCK_TRIGGERS,
   MockGenerator,
   OfficeEngine,
@@ -14,6 +18,7 @@ export type HostListener = {
   state(update: StateUpdate): void;
   events(events: AgentEvent[]): void;
   notice(message: string): void;
+  control(state: ControlState): void;
 };
 
 const PUSH_INTERVAL_MS = 30;
@@ -27,6 +32,9 @@ const RECENT_EVENTS = 300;
 export class OfficeHost {
   readonly engine: OfficeEngine;
   readonly gateway: EventGateway;
+  readonly control: AgentControl;
+  private readonly commandQueue = new CommandQueueAdapter();
+  private controlChanged = false;
   private readonly mock = new MockGenerator(Date.now());
   private mockTimer: ReturnType<typeof setInterval> | null = null;
   private pushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -45,6 +53,26 @@ export class OfficeHost {
     } catch (error) {
       this.notice = `The saved office could not be read: ${error instanceof Error ? error.message : String(error)}`;
     }
+
+    // Which integration can be controlled, and how. Claude Code hooks only report; they give
+    // Agent Office no way to send a session anything.
+    this.control = new AgentControl({
+      adapters: {
+        "claude-code": new ObserveOnlyControlAdapter(
+          "Claude Code is connected through hooks, which are one-way: Agent Office can watch a session but cannot send it instructions.",
+        ),
+        copilot: this.commandQueue,
+        custom: this.commandQueue,
+      },
+      agents: () => this.engine.getState().agents,
+      storage,
+    });
+    this.commandQueue.onReport = (commandId, status, message) => this.control.report(commandId, status, message);
+    this.engine.onEvent((event) => this.control.handleEvent(event));
+    this.control.onChange(() => {
+      this.controlChanged = true;
+      this.schedulePush();
+    });
 
     this.engine.onState(() => {
       this.stateChanged = true;
@@ -69,6 +97,7 @@ export class OfficeHost {
       state,
       recentEvents: this.engine.queryEvents({ order: "desc", limit: RECENT_EVENTS }).reverse(),
       mock: this.mockStatus(),
+      control: this.control.getState(),
       server,
       notice: this.notice,
     };
@@ -87,7 +116,21 @@ export class OfficeHost {
       getOffice: () => engine.getState().office,
       eventsSince: (since, limit) => engine.queryEvents({ since, limit, order: "asc" }),
       onEvent: (listener) => engine.onEvent(listener),
+      pollCommands: (agentId, supports) => {
+        if (!engine.getState().agents.some((agent) => agent.id === agentId)) return null;
+        const commands = this.commandQueue.poll(agentId, supports);
+        // A first poll is how an agent announces that it accepts commands.
+        this.control.refresh();
+        return commands;
+      },
+      reportCommand: (commandId, status, message) => this.commandQueue.report(commandId, status, message),
     };
+  }
+
+  /** Periodic housekeeping: commands nobody picked up fail, and silent agents stop counting as listening. */
+  tick(): void {
+    this.commandQueue.expire();
+    this.control.refresh();
   }
 
   disconnect(): void {
@@ -149,6 +192,10 @@ export class OfficeHost {
         listener.state(update);
       }
       if (this.pendingEvents.length > 0) listener.events(this.pendingEvents.splice(0));
+      if (this.controlChanged) {
+        this.controlChanged = false;
+        listener.control(this.control.getState());
+      }
     }, PUSH_INTERVAL_MS);
   }
 }

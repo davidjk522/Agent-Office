@@ -55,6 +55,7 @@ function registerIpc(officeHost: OfficeHost): void {
         state: (update) => send(CHANNELS.state, update),
         events: (events) => send(CHANNELS.events, events),
         notice: (message) => send(CHANNELS.notice, message),
+        control: (state) => send(CHANNELS.controlState, state),
       },
       integrations.serverStatus(),
     );
@@ -62,6 +63,7 @@ function registerIpc(officeHost: OfficeHost): void {
   handle(CHANNELS.command, { ok: false, errors: ["Untrusted sender."] }, (payload) => officeHost.engine.execute(payload));
   handle(CHANNELS.queryEvents, [], (payload) => officeHost.engine.queryEvents(payload));
   handle(CHANNELS.mock, { running: false }, (payload) => officeHost.mockControl(payload));
+  handle(CHANNELS.control, { status: "failed", message: "Untrusted sender." }, (payload) => officeHost.control.request(payload));
   ipcMain.handle(CHANNELS.stats, (event) => {
     if (!trusted(event)) throw new Error("Untrusted sender.");
     return officeHost.engine.stats();
@@ -121,7 +123,10 @@ if (!app.requestSingleInstanceLock()) {
     officeHost.engine.pruneEvents();
     timers.push(
       setInterval(() => officeHost.engine.flush(), FLUSH_INTERVAL_MS),
-      setInterval(() => officeHost.engine.sweep(), SWEEP_INTERVAL_MS),
+      setInterval(() => {
+        officeHost.engine.sweep();
+        officeHost.tick();
+      }, SWEEP_INTERVAL_MS),
       setInterval(() => officeHost.engine.pruneEvents(), PRUNE_INTERVAL_MS),
     );
 

@@ -584,6 +584,87 @@ button.link {
   width: auto;
 }
 
+.context-menu {
+  position: fixed;
+  z-index: 20;
+  display: grid;
+  gap: 2px;
+  width: 290px;
+  padding: 8px;
+  border: 2px solid var(--ink);
+  background: var(--panel);
+  box-shadow: 0 4px 0 rgb(0 0 0 / 35%);
+}
+
+.context-menu strong {
+  padding: 2px 4px 6px;
+  color: var(--accent);
+}
+
+.context-menu button {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: baseline;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  text-align: left;
+}
+
+.context-menu button small {
+  color: var(--muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.context-menu .hint {
+  padding: 6px 4px 0;
+  border-top: 1px solid var(--line);
+}
+
+.user-task {
+  display: grid;
+  gap: 4px;
+  padding: 6px 8px;
+  border-left: 3px solid var(--line);
+  background: #272334;
+}
+
+.user-task.task-running {
+  border-left-color: #4fc36b;
+}
+
+.user-task.task-completed {
+  border-left-color: #4a9df0;
+}
+
+.user-task.task-failed {
+  border-left-color: #e5534b;
+}
+
+.command-failed [data-testid="command-status"],
+.command-unsupported [data-testid="command-status"] {
+  color: var(--danger);
+}
+
+.pending-dots::after {
+  content: "";
+  animation: pending 1.2s steps(4) infinite;
+}
+
+@keyframes pending {
+  25% {
+    content: ".";
+  }
+  50% {
+    content: "..";
+  }
+  75% {
+    content: "...";
+  }
+}
+
 .build-panel {
   padding: 10px;
   border: 2px solid var(--line);

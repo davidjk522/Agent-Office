@@ -1,6 +1,7 @@
 export * from "./issues";
 export * from "./storage";
 export * from "./engine";
+export * from "./control/agentControl";
 export * from "./stats";
 export * from "./agents/agentConfig";
 export * from "./agents/agentState";

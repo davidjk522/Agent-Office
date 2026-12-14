@@ -2,7 +2,17 @@ import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { WebSocketServer, type WebSocket } from "ws";
-import { MAX_EVENT_BODY_BYTES, type Agent, type AgentEvent, type AgentSource, type Office } from "@agent-office/shared";
+import {
+  CommandPollSchema,
+  CommandReportSchema,
+  MAX_EVENT_BODY_BYTES,
+  type Agent,
+  type AgentEvent,
+  type AgentSource,
+  type CommandKind,
+  type CommandStatus,
+  type Office,
+} from "@agent-office/shared";
 
 /** What the server needs from the application. It has no knowledge of the engine itself. */
 export type ServerBackend = {
@@ -18,6 +28,10 @@ export type ServerBackend = {
   /** Stored events with a timestamp at or after `timestamp`, oldest first. */
   eventsSince(timestamp: number, limit: number): readonly AgentEvent[];
   onEvent(listener: (event: AgentEvent) => void): () => void;
+  /** Commands waiting for an agent that listens for them; null when there is no such agent. */
+  pollCommands(agentId: string, supports: readonly CommandKind[]): readonly unknown[] | null;
+  /** An agent's report on a command it received. Returns false when there is no such command. */
+  reportCommand(commandId: string, status: Extract<CommandStatus, "accepted" | "running" | "completed" | "failed">, message?: string): boolean;
 };
 
 export type EventServerOptions = {
@@ -153,6 +167,22 @@ export async function startEventServer(options: EventServerOptions): Promise<Eve
     if (pathname === "/agents" && method === "POST") {
       const result = backend.registerAgent(await readJson(request));
       return result.ok ? send(response, 201, { ok: true }) : send(response, 400, { error: result.errors.join(" ") });
+    }
+    const poll = /^\/agents\/([^/]+)\/commands\/poll$/.exec(pathname);
+    if (poll && method === "POST") {
+      const body = CommandPollSchema.safeParse(await readJson(request));
+      if (!body.success) throw new HttpError(400, "The poll does not list valid command kinds.");
+      const commands = backend.pollCommands(decodeURIComponent(poll[1] as string), body.data.supports);
+      if (commands === null) throw new HttpError(404, "No such agent.");
+      return send(response, 200, { commands });
+    }
+    const report = /^\/commands\/([^/]+)\/status$/.exec(pathname);
+    if (report && method === "POST") {
+      const body = CommandReportSchema.safeParse(await readJson(request));
+      if (!body.success) throw new HttpError(400, "The status has to be accepted, running, completed or failed.");
+      const known = backend.reportCommand(decodeURIComponent(report[1] as string), body.data.status, body.data.message);
+      if (!known) throw new HttpError(404, "No such command.");
+      return send(response, 200, { ok: true });
     }
     if (pathname.startsWith("/agents/") && method === "DELETE") {
       const removed = backend.removeAgent(decodeURIComponent(pathname.slice("/agents/".length)));
