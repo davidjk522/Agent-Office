@@ -1,0 +1,221 @@
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
+import { createInterface } from "node:readline";
+
+/**
+ * Agent Office MCP server. It gives an agent three tools for reporting what it is doing, so the
+ * agent shows up in Agent Office under the id it gives. It reports only what the agent tells
+ * it; it has no access to the internal events of Copilot or any other agent runtime.
+ *
+ * This file depends only on Node built-ins so it can be bundled into a single script.
+ */
+
+export type PostResult = { ok: true } | { ok: false; error: string };
+export type Post = (path: string, body: unknown) => Promise<PostResult>;
+
+export type McpDeps = {
+  post: Post;
+  /** Which Agent Office endpoint to report to. */
+  source: "copilot" | "custom";
+  sessionId: string;
+  now(): number;
+};
+
+type JsonRpcResponse =
+  | { jsonrpc: "2.0"; id: string | number | null; result: unknown }
+  | { jsonrpc: "2.0"; id: string | number | null; error: { code: number; message: string } };
+
+const PROTOCOL_VERSION = "2025-06-18";
+const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
+
+const agentId = (description: string) => ({ type: "string", description, pattern: ID_PATTERN.source });
+const text = (description: string) => ({ type: "string", description });
+
+export const TOOLS = [
+  {
+    name: "reportTaskStarted",
+    description:
+      "Tell Agent Office (a local visualization of agent activity) that an agent started a task. This only records the event; it does not start or perform the task.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        agentId: agentId("Stable id of the agent starting the task, for example \"coder\"."),
+        taskId: text("Id of the task. Use the same id when reporting its completion."),
+        description: text("One short sentence describing the task."),
+      },
+      required: ["agentId", "taskId", "description"],
+    },
+  },
+  {
+    name: "reportTaskCompleted",
+    description: "Tell Agent Office that an agent finished a task it previously reported as started. This only records the event.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        agentId: agentId("Id of the agent that finished the task."),
+        taskId: text("Id of the finished task."),
+        summary: text("Optional one-sentence summary of the outcome."),
+      },
+      required: ["agentId", "taskId"],
+    },
+  },
+  {
+    name: "reportDelegation",
+    description: "Tell Agent Office that one agent handed a task to another agent. This only records the event; it does not delegate anything.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        fromAgentId: agentId("Id of the agent handing over the task."),
+        toAgentId: agentId("Id of the agent receiving the task."),
+        taskId: text("Id of the delegated task."),
+      },
+      required: ["fromAgentId", "toAgentId", "taskId"],
+    },
+  },
+] as const;
+
+type ToolName = (typeof TOOLS)[number]["name"];
+
+function readArguments(tool: (typeof TOOLS)[number], raw: unknown): Record<string, string> | string {
+  const input = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
+  const result: Record<string, string> = {};
+  for (const [name, schema] of Object.entries(tool.inputSchema.properties)) {
+    const value = input[name];
+    const required = (tool.inputSchema.required as readonly string[]).includes(name);
+    if (value === undefined || value === null || value === "") {
+      if (required) return `"${name}" is required.`;
+      continue;
+    }
+    if (typeof value !== "string") return `"${name}" must be a string.`;
+    if ("pattern" in schema && !ID_PATTERN.test(value)) {
+      return `"${name}" must be 1-64 characters: letters, digits, '.', '_', ':' or '-', starting with a letter or digit.`;
+    }
+    result[name] = value.slice(0, 500);
+  }
+  return result;
+}
+
+/** The HTTP request a tool call turns into, for either endpoint. */
+export function toReport(tool: ToolName, args: Record<string, string>, deps: McpDeps): { path: string; body: unknown } {
+  const timestamp = deps.now();
+  if (deps.source === "copilot") {
+    const common = { sessionId: deps.sessionId, timestamp, taskId: args.taskId };
+    const body =
+      tool === "reportTaskStarted"
+        ? { ...common, kind: "task.started", agentId: args.agentId, description: args.description }
+        : tool === "reportTaskCompleted"
+          ? { ...common, kind: "task.completed", agentId: args.agentId, summary: args.summary }
+          : { ...common, kind: "delegation", fromAgentId: args.fromAgentId, toAgentId: args.toAgentId };
+    return { path: "/events/copilot", body };
+  }
+
+  const common = { sourceSessionId: deps.sessionId, timestamp, taskId: args.taskId };
+  const body =
+    tool === "reportTaskStarted"
+      ? { ...common, type: "task.started", agentId: args.agentId, payload: { taskTitle: args.description } }
+      : tool === "reportTaskCompleted"
+        ? { ...common, type: "task.completed", agentId: args.agentId, payload: { summary: args.summary } }
+        : { ...common, type: "agent.message.sent", agentId: args.fromAgentId, payload: { toAgentId: args.toAgentId, kind: "delegation" } };
+  return { path: "/events/custom", body };
+}
+
+/** Handles one JSON-RPC message. Returns null for notifications, which get no response. */
+export async function handleMessage(message: unknown, deps: McpDeps): Promise<JsonRpcResponse | null> {
+  if (typeof message !== "object" || message === null) {
+    return { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request." } };
+  }
+  const { id, method, params } = message as { id?: string | number; method?: unknown; params?: Record<string, unknown> };
+  if (typeof method !== "string") {
+    return id === undefined ? null : { jsonrpc: "2.0", id, error: { code: -32600, message: "Invalid request." } };
+  }
+  if (id === undefined) return null;
+  const reply = (result: unknown): JsonRpcResponse => ({ jsonrpc: "2.0", id, result });
+  const toolResult = (message_: string, isError = false) => reply({ content: [{ type: "text", text: message_ }], isError });
+
+  switch (method) {
+    case "initialize": {
+      const requested = params?.protocolVersion;
+      return reply({
+        protocolVersion: typeof requested === "string" ? requested : PROTOCOL_VERSION,
+        capabilities: { tools: {} },
+        serverInfo: { name: "agent-office", version: "0.1.0" },
+        instructions:
+          "Use these tools to report the start, completion and delegation of tasks to Agent Office. They only record events for visualization.",
+      });
+    }
+    case "ping":
+      return reply({});
+    case "tools/list":
+      return reply({ tools: TOOLS });
+    case "tools/call": {
+      const tool = TOOLS.find((candidate) => candidate.name === params?.name);
+      if (!tool) return { jsonrpc: "2.0", id, error: { code: -32602, message: `Unknown tool: ${String(params?.name)}` } };
+      const args = readArguments(tool, params?.arguments);
+      if (typeof args === "string") return toolResult(args, true);
+
+      const report = toReport(tool.name, args, deps);
+      const result = await deps.post(report.path, report.body);
+      // An unreachable Agent Office is not the agent's problem, so it is not reported as a tool error.
+      return toolResult(result.ok ? "Recorded in Agent Office." : `Not recorded: ${result.error}`);
+    }
+    default:
+      return { jsonrpc: "2.0", id, error: { code: -32601, message: `Method not found: ${method}` } };
+  }
+}
+
+/** Serves MCP over the stdio transport: one JSON-RPC message per line. */
+export function serve(input: NodeJS.ReadableStream, output: NodeJS.WritableStream, deps: McpDeps): void {
+  const lines = createInterface({ input, crlfDelay: Number.POSITIVE_INFINITY });
+  lines.on("line", (line) => {
+    if (line.trim() === "") return;
+    let message: unknown;
+    try {
+      message = JSON.parse(line);
+    } catch {
+      output.write(`${JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error." } })}\n`);
+      return;
+    }
+    void handleMessage(message, deps)
+      .catch((): JsonRpcResponse => ({ jsonrpc: "2.0", id: null, error: { code: -32603, message: "Internal error." } }))
+      .then((response) => {
+        if (response) output.write(`${JSON.stringify(response)}\n`);
+      });
+  });
+}
+
+/** Where Agent Office writes its port and access token. */
+export function defaultConnectionFile(): string {
+  return path.join(process.env.AGENT_OFFICE_HOME ?? path.join(homedir(), ".agent-office"), "connection.json");
+}
+
+/**
+ * Sends reports to the running Agent Office. The connection file is read for every request, so
+ * restarting Agent Office (new port, new token) needs no reconfiguration. Never throws.
+ */
+export function createPoster(connectionFile: string = defaultConnectionFile(), timeoutMs = 2000): Post {
+  return async (requestPath, body) => {
+    let connection: { port?: unknown; token?: unknown };
+    try {
+      connection = JSON.parse(readFileSync(connectionFile, "utf8")) as { port?: unknown; token?: unknown };
+    } catch {
+      return { ok: false, error: "Agent Office is not running." };
+    }
+    if (typeof connection.port !== "number" || typeof connection.token !== "string") {
+      return { ok: false, error: "The Agent Office connection file is not valid." };
+    }
+    try {
+      const response = await fetch(`http://127.0.0.1:${connection.port}${requestPath}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${connection.token}`, "content-type": "application/json" },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (response.ok) return { ok: true };
+      const detail = (await response.json().catch(() => null)) as { error?: string } | null;
+      return { ok: false, error: detail?.error ?? `Agent Office answered ${response.status}.` };
+    } catch {
+      return { ok: false, error: "Agent Office is not running." };
+    }
+  };
+}

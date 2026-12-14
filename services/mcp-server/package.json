@@ -1,0 +1,15 @@
+{
+  "name": "@agent-office/mcp-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "MCP server that lets agents report their own task events to Agent Office.",
+  "main": "index.ts",
+  "types": "index.ts",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "scripts": {
+    "build": "node build.mjs"
+  }
+}

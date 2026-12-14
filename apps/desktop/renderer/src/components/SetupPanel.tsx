@@ -120,6 +120,19 @@ function IntegrationSection() {
           file contents and cannot block or change what Claude Code does. Requires Node.js on your PATH.
         </p>
       </section>
+
+      <section className="stack">
+        <h2>VS Code and Copilot</h2>
+        <p className="hint">
+          The Agent Office extension (apps/vscode-extension) reports file edits and saves, terminal activity and
+          diagnostics. VS Code does not say who made a change, so these appear as Unattributed; nothing about
+          Copilot&apos;s internal activity is available or invented.
+        </p>
+        <p className="hint">
+          Agents that call the Agent Office MCP tools (reportTaskStarted, reportTaskCompleted, reportDelegation) report
+          their own work, and those events are attributed to the agent id they give.
+        </p>
+      </section>
     </>
   );
 }

@@ -1,6 +1,7 @@
 import path from "node:path";
 import { app, BrowserWindow, ipcMain, shell, type IpcMainInvokeEvent } from "electron";
 import { createClaudeCodeAdapter } from "@agent-office/adapters/claude-code";
+import { createCopilotAdapter } from "@agent-office/adapters/copilot";
 import { createCustomAdapter } from "@agent-office/adapters/custom";
 import { MemoryStorage, type EngineStorage } from "@agent-office/core";
 import { OfficeStore } from "@agent-office/storage";
@@ -111,7 +112,7 @@ if (!app.requestSingleInstanceLock()) {
 
   void app.whenReady().then(async () => {
     const { storage, notice } = openStorage();
-    const officeHost = new OfficeHost(storage, [createCustomAdapter(), createClaudeCodeAdapter()], notice);
+    const officeHost = new OfficeHost(storage, [createCustomAdapter(), createClaudeCodeAdapter(), createCopilotAdapter()], notice);
     host = officeHost;
     officeHost.engine.pruneEvents();
     timers.push(
