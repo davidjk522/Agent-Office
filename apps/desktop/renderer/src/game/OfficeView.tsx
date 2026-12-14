@@ -39,7 +39,18 @@ export function OfficeView({ rightInset }: { rightInset: number }) {
 
     void OfficeCanvas.create(host, {
       atlas: createPlaceholderAtlas(),
-      onSelectAgent: (agentId) => useOfficeStore.getState().selectAgent(agentId),
+      onSelectAgent: (agentId, additive) => useOfficeStore.getState().selectAgent(agentId, additive),
+      onSelectBox: (agentIds) => useOfficeStore.getState().selectAgents(agentIds),
+      onContext: ({ agentId, tile, clientX, clientY }) => {
+        const store = useOfficeStore.getState();
+        if (agentId !== null) {
+          if (!store.selectedAgentIds.includes(agentId)) store.selectAgent(agentId);
+          useOfficeStore.setState({ contextMenu: { agentId, x: clientX, y: clientY } });
+          return;
+        }
+        // A right click on the floor sends the selected characters there. Presentation only.
+        if (store.selectedAgentIds.length > 0 && !replay.active) simulation.commandMove(store.selectedAgentIds, tile);
+      },
       frame: (deltaMs) => {
         if (replay.active) replay.advance(deltaMs);
         else simulation.update(deltaMs);
@@ -65,12 +76,12 @@ export function OfficeView({ rightInset }: { rightInset: number }) {
       canvas.setRightInset(insetRef.current);
 
       const sync = () => {
-        const { office, agents, selectedAgentId, showLinks, showHierarchy, editLayout } = useOfficeStore.getState();
+        const { office, agents, selectedAgentIds, showLinks, showHierarchy, editLayout } = useOfficeStore.getState();
         canvas.setEditMode(editLayout);
         canvas.setOverlay({ links: showLinks, hierarchy: showHierarchy });
         canvas.setOffice(office);
         canvas.setAgents(agents);
-        canvas.setSelected(selectedAgentId);
+        canvas.setSelected(selectedAgentIds);
       };
       sync();
       unsubscribe = useOfficeStore.subscribe(sync);

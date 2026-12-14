@@ -30,7 +30,7 @@ function hierarchy(agents: readonly Agent[]): Array<{ agent: Agent; depth: numbe
 
 export function TeamPanel() {
   const agents = useOfficeStore((state) => state.agents);
-  const selectedAgentId = useOfficeStore((state) => state.selectedAgentId);
+  const selectedAgentIds = useOfficeStore((state) => state.selectedAgentIds);
   const [errors, setErrors] = useState<string[]>([]);
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasted, setPasted] = useState("");
@@ -169,14 +169,15 @@ export function TeamPanel() {
             ) : (
               <li
                 key={agent.id}
-                className={agent.id === selectedAgentId ? "agent selected" : "agent"}
+                className={selectedAgentIds.includes(agent.id) ? "agent selected" : "agent"}
                 style={{ marginLeft: depth * 14 }}
                 data-agent-id={agent.id}
               >
                 <button
                   type="button"
                   className="agent-main"
-                  onClick={() => useOfficeStore.getState().selectAgent(agent.id)}
+                  title="Shift-click to select several"
+                  onClick={(event) => useOfficeStore.getState().selectAgent(agent.id, event.shiftKey || event.ctrlKey || event.metaKey)}
                 >
                   <strong>{agent.name}</strong>
                   <span>

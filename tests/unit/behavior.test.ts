@@ -267,6 +267,85 @@ describe("Simulation", () => {
     }
   });
 
+  describe("user move orders", () => {
+    // The top-left corner of the office is always open corridor.
+    const CORNER = { x: 0, y: 0 };
+
+    it("walks a character to the ordered tile along walkable tiles and marks it as commanded", () => {
+      const { simulation, office, view } = world();
+      const grid = buildWalkGrid(office);
+      const target = CORNER;
+      expect(simulation.commandMove(["coder"], target)).toEqual(new Map([["coder", target]]));
+
+      let sawMarker = false;
+      for (let elapsed = 0; elapsed < 20_000; elapsed += 16) {
+        simulation.update(16);
+        const current = view("coder")!;
+        expect(isWalkable(grid, Math.round(current.x), Math.round(current.y))).toBe(true);
+        if (current.moving && current.commanded) {
+          sawMarker = true;
+          expect([current.targetX, current.targetY]).toEqual([target.x, target.y]);
+        }
+        if (!current.moving && current.x === target.x && current.y === target.y) break;
+      }
+      expect(sawMarker).toBe(true);
+      expect(view("coder")).toMatchObject({ x: target.x, y: target.y, moving: false, commanded: true, status: "unknown" });
+    });
+
+    it("refuses destinations inside walls or furniture and unknown characters", () => {
+      const { simulation, office, view } = world();
+      const wall = { x: office.rooms[0]!.bounds.x, y: office.rooms[0]!.bounds.y };
+      const desk = office.furniture.find((item) => item.type === "desk")!;
+      expect(simulation.commandMove(["coder"], wall).size).toBe(0);
+      expect(simulation.commandMove(["coder"], { x: desk.x, y: desk.y }).size).toBe(0);
+      expect(simulation.commandMove(["coder"], { x: -5, y: 2 }).size).toBe(0);
+      expect(simulation.commandMove(["nobody"], { x: 0, y: 0 }).size).toBe(0);
+      expect(view("coder")).toMatchObject({ moving: false, commanded: false });
+    });
+
+    it("gives every character of a group its own tile and never another agent's seat", () => {
+      const { simulation, office, seat, run } = world();
+      const ids = ["orchestrator", "researcher", "coder"];
+      const given = simulation.commandMove(ids, seat("tester")!);
+      const tiles = [...given.values()].map((tile) => `${tile.x},${tile.y}`);
+      expect(given.size).toBe(3);
+      expect(new Set(tiles).size).toBe(3);
+      expect(tiles).not.toContain(`${seat("tester")!.x},${seat("tester")!.y}`);
+      run(25_000);
+      const grid = buildWalkGrid(office);
+      for (const id of ids) {
+        const current = simulation.view(id)!;
+        expect(given.get(id)).toEqual({ x: current.x, y: current.y });
+        expect(isWalkable(grid, current.x, current.y)).toBe(true);
+      }
+    });
+
+    it("does not change what the agent is doing, and the character returns to work when the agent acts", () => {
+      const { simulation, run, seat, view } = world();
+      simulation.handleEvent(event("tool.started", "coder", { toolName: "Edit" }));
+      run(100);
+      simulation.commandMove(["coder"], { x: 0, y: 0 });
+      run(15_000);
+      expect(view("coder")).toMatchObject({ x: 0, y: 0, status: "working", commanded: true });
+
+      simulation.handleEvent(event("tool.started", "coder", { toolName: "Bash" }));
+      run(15_000);
+      expect(view("coder")).toMatchObject({ ...seat("coder"), commanded: false, status: "working" });
+    });
+
+    it("walks back on request and on its own after a while", () => {
+      const { simulation, run, seat, view } = world();
+      simulation.commandMove(["coder", "tester"], { x: 0, y: 0 });
+      run(15_000);
+      simulation.returnHome(["coder"]);
+      run(15_000);
+      expect(view("coder")).toMatchObject({ ...seat("coder"), commanded: false });
+      expect(view("tester")?.commanded).toBe(true);
+      run(60_000);
+      expect(view("tester")).toMatchObject({ ...seat("tester"), commanded: false });
+    });
+  });
+
   it("simulates 30 busy characters well within a frame", () => {
     const agents = teamOf(30);
     const { simulation } = world(agents);

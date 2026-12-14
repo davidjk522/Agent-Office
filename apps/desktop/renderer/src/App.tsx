@@ -37,7 +37,8 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (selectedAgentId === null) return;
+    // Building up a multi-selection should not pull the user away from what they are doing.
+    if (selectedAgentId === null || useOfficeStore.getState().selectedAgentIds.length !== 1) return;
     setTab("inspector");
     setPanelOpen(true);
   }, [selectedAgentId]);

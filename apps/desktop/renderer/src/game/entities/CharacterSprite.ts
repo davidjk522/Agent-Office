@@ -21,6 +21,8 @@ export class CharacterSprite extends Container {
   private actionKey = "";
   private selected = false;
   private hovered = false;
+  private tagText = "";
+  private detail = "";
 
   constructor(
     agent: Agent,
@@ -59,7 +61,6 @@ export class CharacterSprite extends Container {
     this.actionIcon.visible = false;
 
     this.nameTag.visible = false;
-    this.renderNameTag();
 
     this.addChild(this.marker, this.body, this.statusIcon, this.actionIcon, this.nameTag);
 
@@ -71,9 +72,12 @@ export class CharacterSprite extends Container {
   }
 
   setAgent(agent: Agent): void {
-    const renamed = agent.name !== this.agent.name;
     this.agent = agent;
-    if (renamed) this.renderNameTag();
+  }
+
+  /** A second line for the hover tag, for example the agent's workload. */
+  setDetail(detail: string): void {
+    this.detail = detail;
   }
 
   setSelected(selected: boolean): void {
@@ -122,6 +126,7 @@ export class CharacterSprite extends Container {
       this.statusKey = view.status;
       this.statusIcon.texture = this.atlas.status(view.status);
     }
+    if (this.nameTag.visible) this.renderNameTag();
     if (view.action !== this.actionKey) {
       this.actionKey = view.action;
       const icon = this.atlas.actionIcon(view.action);
@@ -132,18 +137,21 @@ export class CharacterSprite extends Container {
   }
 
   private renderNameTag(): void {
+    const text = `${this.agent.name} - ${this.statusKey || this.agent.status}${this.detail ? `\n${this.detail}` : ""}`;
+    if (text === this.tagText) return;
+    this.tagText = text;
     for (const child of this.nameTag.removeChildren()) child.destroy();
     const label = new Text({
-      text: this.agent.name,
-      style: { fontFamily: "Consolas, 'Cascadia Mono', monospace", fontSize: 6, fontWeight: "700", fill: 0xfff8e7 },
+      text,
+      style: { fontFamily: "Consolas, 'Cascadia Mono', monospace", fontSize: 6, fontWeight: "700", fill: 0xfff8e7, align: "center" },
       resolution: 6,
     });
-    label.anchor.set(0.5);
+    label.anchor.set(0.5, 1);
     const plate = new Graphics()
-      .rect(-label.width / 2 - 3, -label.height / 2 - 1, label.width + 6, label.height + 2)
+      .rect(-label.width / 2 - 3, -label.height - 1, label.width + 6, label.height + 2)
       .fill({ color: 0x2c2630, alpha: 0.92 });
     this.nameTag.addChild(plate, label);
-    this.nameTag.position.set(0, -SPRITE_HEIGHT - 20);
+    this.nameTag.position.set(0, -SPRITE_HEIGHT - 16);
   }
 
   private setHovered(hovered: boolean): void {
@@ -154,5 +162,6 @@ export class CharacterSprite extends Container {
   private refresh(): void {
     this.marker.visible = this.selected;
     this.nameTag.visible = this.selected || this.hovered;
+    if (this.nameTag.visible) this.renderNameTag();
   }
 }

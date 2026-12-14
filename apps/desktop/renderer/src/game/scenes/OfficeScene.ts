@@ -74,7 +74,7 @@ export class OfficeScene extends Container {
   }
 
   /** Adds, updates and removes character sprites so there is one per agent. */
-  syncAgents(agents: readonly Agent[], selectedId: string | null): void {
+  syncAgents(agents: readonly Agent[], selected: ReadonlySet<string>): void {
     const ids = new Set(agents.map((agent) => agent.id));
     for (const [id, sprite] of this.characters) {
       if (ids.has(id)) continue;
@@ -89,7 +89,7 @@ export class OfficeScene extends Container {
       }
       const sprite = new CharacterSprite(agent, this.atlas);
       sprite.visible = false;
-      sprite.setSelected(agent.id === selectedId);
+      sprite.setSelected(selected.has(agent.id));
       this.characters.set(agent.id, sprite);
       this.entities.addChild(sprite);
     }
@@ -108,9 +108,19 @@ export class OfficeScene extends Container {
    * Redraws the relationship overlay. Runtime links run between the characters where they are
    * now and fade out; the hierarchy connects desks and does not move.
    */
-  drawOverlay(links: readonly Link[], hierarchy: readonly Agent[] | null, nowMs: number): void {
+  drawOverlay(links: readonly Link[], hierarchy: readonly Agent[] | null, views: readonly CharacterView[], nowMs: number): void {
     const g = this.overlay;
     g.clear();
+
+    // Where the user sent a character: a pulsing marker on the destination tile.
+    let markers = false;
+    for (const view of views) {
+      if (!view.commanded || view.targetX === undefined || view.targetY === undefined) continue;
+      const inset = 3 + (Math.floor(nowMs / 220) % 2);
+      g.rect(view.targetX * T + inset, view.targetY * T + inset, T - inset * 2, T - inset * 2);
+      markers = true;
+    }
+    if (markers) g.stroke({ width: 1.5, color: 0xffe066, alpha: 0.95 });
 
     if (hierarchy) {
       const seats = new Map(this.office.desks.flatMap((desk) => (desk.agentId ? [[desk.agentId, desk.seat] as const] : [])));
@@ -151,7 +161,7 @@ export class OfficeScene extends Container {
     }
   }
 
-  /** Shows where a room being dragged would land, or hides the preview when `bounds` is null. */
+  /** Shows a tile rectangle preview (a drag target), or hides it when `bounds` is null. */
   drawGhost(bounds: Bounds | null, valid: boolean): void {
     this.ghost.clear();
     if (!bounds) return;
@@ -160,6 +170,23 @@ export class OfficeScene extends Container {
       .rect(bounds.x * T, bounds.y * T, bounds.width * T, bounds.height * T)
       .fill({ color, alpha: 0.22 })
       .stroke({ width: 2, color, alpha: 0.95 });
+  }
+
+  /** Shows the rubber band of a box selection, in world pixels; null hides it. */
+  drawSelectionBox(box: { x: number; y: number; width: number; height: number } | null): void {
+    this.ghost.clear();
+    if (!box) return;
+    this.ghost.rect(box.x, box.y, box.width, box.height).fill({ color: 0xffe066, alpha: 0.12 }).stroke({ width: 1, color: 0xffe066, alpha: 0.9 });
+  }
+
+  /** Ids of the characters standing inside a world-pixel rectangle. */
+  charactersIn(box: { x: number; y: number; width: number; height: number }): string[] {
+    const ids: string[] = [];
+    for (const [id, sprite] of this.characters) {
+      const cy = sprite.y - 12;
+      if (sprite.visible && sprite.x >= box.x && sprite.x <= box.x + box.width && cy >= box.y && cy <= box.y + box.height) ids.push(id);
+    }
+    return ids;
   }
 
   private addWalls(layer: Container, room: Room): void {

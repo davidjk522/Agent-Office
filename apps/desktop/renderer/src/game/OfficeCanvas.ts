@@ -8,8 +8,12 @@ import { OfficeScene } from "./scenes/OfficeScene";
 
 export type OfficeCanvasOptions = {
   atlas: SpriteAtlas;
-  /** Called when the user clicks a character, or the floor (null). */
-  onSelectAgent(agentId: string | null): void;
+  /** Called when the user clicks a character, or the floor (null). `additive` is a Shift/Ctrl click. */
+  onSelectAgent(agentId: string | null, additive: boolean): void;
+  /** Called when the user drags a selection box (Shift + drag) around characters. */
+  onSelectBox(agentIds: string[]): void;
+  /** Called on a right click, with the character under the pointer if there is one. */
+  onContext(target: { agentId: string | null; tile: Point; clientX: number; clientY: number }): void;
   /** Advances the simulation by `deltaMs` and returns where every character is now. */
   frame(deltaMs: number): readonly CharacterView[];
   /** Runtime interactions to draw this frame. */
@@ -49,7 +53,8 @@ export class OfficeCanvas {
   private readonly world = new Container();
   private scene: OfficeScene | null = null;
   private agents: readonly Agent[] = [];
-  private selectedId: string | null = null;
+  private selected: ReadonlySet<string> = new Set();
+  private box: { pointerId: number; startX: number; startY: number } | null = null;
   private rightInset = 0;
   private showLinks = true;
   private showHierarchy = false;
@@ -89,7 +94,7 @@ export class OfficeCanvas {
 
     this.scene = new OfficeScene(office, this.options.atlas);
     this.world.addChild(this.scene);
-    this.scene.syncAgents(this.agents, this.selectedId);
+    this.scene.syncAgents(this.agents, this.selected);
 
     // Keep the user's camera unless the office itself changed size.
     const size = `${office.width}x${office.height}`;
@@ -102,14 +107,13 @@ export class OfficeCanvas {
   setAgents(agents: readonly Agent[]): void {
     if (agents === this.agents) return;
     this.agents = agents;
-    this.scene?.syncAgents(agents, this.selectedId);
+    this.scene?.syncAgents(agents, this.selected);
   }
 
-  setSelected(agentId: string | null): void {
-    if (agentId === this.selectedId) return;
-    this.scene?.characters.get(this.selectedId ?? "")?.setSelected(false);
-    this.selectedId = agentId;
-    this.scene?.characters.get(agentId ?? "")?.setSelected(true);
+  setSelected(agentIds: readonly string[]): void {
+    if (agentIds.length === this.selected.size && agentIds.every((id) => this.selected.has(id))) return;
+    this.selected = new Set(agentIds);
+    for (const [id, sprite] of this.scene?.characters ?? []) sprite.setSelected(this.selected.has(id));
   }
 
   /** In edit mode dragging a room moves it instead of panning the camera. */
@@ -207,6 +211,20 @@ export class OfficeCanvas {
     );
   }
 
+  private worldPoint(event: { clientX: number; clientY: number }): Point {
+    const view = this.app.canvas.getBoundingClientRect();
+    return {
+      x: (event.clientX - view.left - this.world.x) / this.world.scale.x,
+      y: (event.clientY - view.top - this.world.y) / this.world.scale.x,
+    };
+  }
+
+  private agentAt(event: FederatedPointerEvent): string | null {
+    let target: Container | null = event.target as Container | null;
+    while (target && !("agentId" in target)) target = target.parent;
+    return target ? String((target as Container & { agentId: string }).agentId) : null;
+  }
+
   private attach(): void {
     const { app, world } = this;
     app.stage.addChild(world);
@@ -214,10 +232,17 @@ export class OfficeCanvas {
     app.stage.hitArea = app.screen;
 
     app.stage.on("pointertap", (event: FederatedPointerEvent) => {
-      if (this.suppressTap || this.editMode) return;
-      let target: Container | null = event.target as Container | null;
-      while (target && !("agentId" in target)) target = target.parent;
-      this.options.onSelectAgent(target ? String((target as Container & { agentId: string }).agentId) : null);
+      if (this.suppressTap || this.editMode || event.button !== 0) return;
+      this.options.onSelectAgent(this.agentAt(event), event.shiftKey || event.ctrlKey || event.metaKey);
+    });
+    app.stage.on("rightclick", (event: FederatedPointerEvent) => {
+      if (this.editMode) return;
+      this.options.onContext({
+        agentId: this.agentAt(event),
+        tile: this.tileAt(event),
+        clientX: event.clientX,
+        clientY: event.clientY,
+      });
     });
 
     const tick = () => {
@@ -225,7 +250,7 @@ export class OfficeCanvas {
       const views = this.options.frame(Math.min(app.ticker.deltaMS, MAX_FRAME_MS));
       const now = performance.now();
       this.scene?.applyViews(views, now);
-      this.scene?.drawOverlay(this.showLinks ? this.options.links() : [], this.showHierarchy ? this.agents : null, now);
+      this.scene?.drawOverlay(this.showLinks ? this.options.links() : [], this.showHierarchy ? this.agents : null, views, now);
     };
     app.ticker.add(tick);
     this.disposers.push(() => app.ticker.remove(tick));
@@ -240,8 +265,16 @@ export class OfficeCanvas {
       this.disposers.push(() => view.removeEventListener(type, handler, listenerOptions));
     };
 
+    listen("contextmenu", (event) => event.preventDefault());
     listen("pointerdown", (event) => {
       this.suppressTap = false;
+      if (event.button !== 0) return;
+      if (event.shiftKey && !this.editMode) {
+        const start = this.worldPoint(event);
+        this.box = { pointerId: event.pointerId, startX: start.x, startY: start.y };
+        view.setPointerCapture(event.pointerId);
+        return;
+      }
       const tile = this.tileAt(event);
       const room = this.editMode ? this.roomAt(tile) : undefined;
       if (room) {
@@ -262,7 +295,26 @@ export class OfficeCanvas {
       }
       this.drag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
     });
+    const boxAt = (event: PointerEvent) => {
+      const box = this.box;
+      if (!box) return null;
+      const point = this.worldPoint(event);
+      return {
+        x: Math.min(box.startX, point.x),
+        y: Math.min(box.startY, point.y),
+        width: Math.abs(point.x - box.startX),
+        height: Math.abs(point.y - box.startY),
+      };
+    };
     listen("pointermove", (event) => {
+      if (this.box?.pointerId === event.pointerId) {
+        const box = boxAt(event);
+        if (box && box.width + box.height > DRAG_THRESHOLD) {
+          this.suppressTap = true;
+          this.scene?.drawSelectionBox(box);
+        }
+        return;
+      }
       const roomDrag = this.roomDrag;
       if (roomDrag?.pointerId === event.pointerId) {
         const tile = this.tileAt(event);
@@ -292,6 +344,13 @@ export class OfficeCanvas {
       drag.y = event.clientY;
     });
     const endDrag = (event: PointerEvent) => {
+      if (this.box?.pointerId === event.pointerId) {
+        const box = boxAt(event);
+        this.box = null;
+        this.scene?.drawSelectionBox(null);
+        if (box && this.suppressTap && event.type === "pointerup") this.options.onSelectBox(this.scene?.charactersIn(box) ?? []);
+        return;
+      }
       const roomDrag = this.roomDrag;
       if (roomDrag?.pointerId === event.pointerId) {
         this.roomDrag = null;

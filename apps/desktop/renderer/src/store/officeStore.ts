@@ -48,7 +48,12 @@ type OfficeState = {
   events: AgentEvent[];
   /** When each recent event reached the simulation; used to measure display latency. */
   appliedAt: Map<string, number>;
+  /** The agent shown in the inspector: the one selected last. */
   selectedAgentId: string | null;
+  /** Every selected character; move orders apply to all of them. */
+  selectedAgentIds: string[];
+  /** The agent whose right-click menu is open, and where on screen. */
+  contextMenu: { agentId: string; x: number; y: number } | null;
   /** Draw runtime interactions (delegation, messages, collaboration) between characters. */
   showLinks: boolean;
   /** Draw the organizational hierarchy between desks. */
@@ -70,7 +75,9 @@ type OfficeState = {
   /** Replays stored events from the last `rangeMs` (everything when null). Returns a message when there is nothing to replay. */
   startReplay(rangeMs: number | null): Promise<string | null>;
   stopReplay(): void;
-  selectAgent(agentId: string | null): void;
+  /** Selects one agent, or with `additive` adds it to (or removes it from) the selection. */
+  selectAgent(agentId: string | null, additive?: boolean): void;
+  selectAgents(agentIds: string[]): void;
   dismissNotice(): void;
 };
 
@@ -99,6 +106,7 @@ export const useOfficeStore = create<OfficeState>((set, get) => {
       settings: update.settings,
       layoutIssues: update.layoutIssues,
       selectedAgentId: update.agents.some((agent) => agent.id === selectedAgentId) ? selectedAgentId : null,
+      selectedAgentIds: get().selectedAgentIds.filter((id) => update.agents.some((agent) => agent.id === id)),
     });
   };
 
@@ -130,6 +138,8 @@ export const useOfficeStore = create<OfficeState>((set, get) => {
     events: [],
     appliedAt: new Map(),
     selectedAgentId: null,
+    selectedAgentIds: [],
+    contextMenu: null,
     showLinks: true,
     showHierarchy: false,
     editLayout: false,
@@ -222,8 +232,22 @@ export const useOfficeStore = create<OfficeState>((set, get) => {
       simulation.sync(get().office, get().agents);
     },
 
-    selectAgent(agentId) {
-      if (get().selectedAgentId !== agentId) set({ selectedAgentId: agentId });
+    selectAgent(agentId, additive = false) {
+      if (agentId === null) {
+        if (!additive) set({ selectedAgentId: null, selectedAgentIds: [] });
+        return;
+      }
+      if (!additive) {
+        set({ selectedAgentId: agentId, selectedAgentIds: [agentId] });
+        return;
+      }
+      const current = get().selectedAgentIds;
+      const next = current.includes(agentId) ? current.filter((id) => id !== agentId) : [...current, agentId];
+      set({ selectedAgentIds: next, selectedAgentId: next.at(-1) ?? null });
+    },
+
+    selectAgents(agentIds) {
+      set({ selectedAgentIds: agentIds, selectedAgentId: agentIds.at(-1) ?? null });
     },
 
     dismissNotice() {

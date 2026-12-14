@@ -125,6 +125,23 @@ test("characters react to simulated events and the feed records them", async ({}
   await expect(page.getByRole("button", { name: "Hierarchy" })).toHaveAttribute("aria-pressed", "true");
   await page.screenshot({ path: testInfo.outputPath("delegation.png") });
 
+  // Direct control: select two characters and send them to the corner of the office.
+  await page.getByRole("tab", { name: "Team" }).click();
+  await page.locator('li[data-agent-id="researcher"] .agent-main').click();
+  await page.getByRole("tab", { name: "Team" }).click();
+  await page.locator('li[data-agent-id="reviewer"] .agent-main').click({ modifiers: ["Shift"] });
+  await expect(page.locator("li.agent.selected")).toHaveCount(2);
+  const statusBefore = [(await character("researcher"))?.status, (await character("reviewer"))?.status];
+  const manager = await page.evaluate(() => window.__agentOfficeDebug?.roomRect("room-management") ?? null);
+  const tilePx = manager!.width / 9;
+  await page.mouse.click(manager!.x - tilePx * 1.5, manager!.y - tilePx * 1.5, { button: "right" });
+  await expect.poll(() => character("researcher")).toMatchObject({ moving: true, commanded: true });
+  await expect.poll(() => character("reviewer"), { timeout: 20_000 }).toMatchObject({ moving: false, commanded: true });
+  const [first, second] = [await character("researcher"), await character("reviewer")];
+  expect([first?.x, first?.y]).not.toEqual([second?.x, second?.y]);
+  // Moving a character is presentation only: the agents themselves are untouched.
+  expect([first?.status, second?.status]).toEqual(statusBefore);
+
   await page.getByRole("tab", { name: "Feed" }).click();
   const rows = page.locator("[data-testid=event-list] li");
   await expect(rows.filter({ hasText: "Bash failed: 2 tests failed" })).toHaveCount(1);

@@ -20,6 +20,8 @@ export type CharacterView = CharacterState & {
   status: AgentStatus;
   /** Tile the character is heading to while walking. */
   moving: boolean;
+  /** True while the character is carrying out a move the user ordered. */
+  commanded: boolean;
 };
 
 export type SimulationOptions = {
@@ -41,6 +43,8 @@ type Activity = {
   count: number;
   /** Shared by everyone called to the same meeting, so it starts once all have arrived. */
   gathering?: Gathering;
+  /** Ordered by the user rather than caused by an agent event. */
+  user?: boolean;
 };
 
 type Gathering = { expected: number; present: number; waitedMs: number };
@@ -66,6 +70,8 @@ type Character = {
 const BLOCKED_PATIENCE_MS = 800;
 const HARD_QUEUE_LIMIT = 32;
 const GATHERING_PATIENCE_MS = 20_000;
+/** How long a character stays where the user sent it before walking back to its desk. */
+const USER_HOLD_MS = 45_000;
 const GO_HOME: Activity = { action: "sitting", state: "idle", priority: PRIORITY.low, minMs: 0, maxMs: 0, place: null, count: 1 };
 
 const samePoint = (a: Point | null, b: Point | null) => a === b || (a !== null && b !== null && a.x === b.x && a.y === b.y);
@@ -195,6 +201,72 @@ export class Simulation {
     }
   }
 
+  /**
+   * Sends characters to stand at or next to a tile, on the user's order. This is presentation
+   * only: it changes where a character is drawn, never the agent's status or task. A character
+   * goes back to its desk when its agent does something, or after a while.
+   * Returns the tile each character was given; empty when the tile cannot be walked to.
+   */
+  commandMove(agentIds: readonly string[], target: Point): Map<string, Point> {
+    const assigned = new Map<string, Point>();
+    const movers = agentIds.flatMap((id) => this.characters.get(id) ?? []);
+    if (movers.length === 0 || !isWalkable(this.grid, target.x, target.y)) return assigned;
+
+    const moverIds = new Set(movers.map((character) => character.agentId));
+    const blocked = new Set<number>();
+    for (const character of this.characters.values()) {
+      if (!moverIds.has(character.agentId)) blocked.add(character.home.y * this.grid.width + character.home.x);
+    }
+
+    // Breadth-first from the target, so a group ends up clustered around it on distinct tiles.
+    const queue: Point[] = [target];
+    const seen = new Set<number>([target.y * this.grid.width + target.x]);
+    const spots: Point[] = [];
+    for (let head = 0; head < queue.length && spots.length < movers.length; head++) {
+      const tile = queue[head] as Point;
+      if (!blocked.has(tile.y * this.grid.width + tile.x)) spots.push(tile);
+      for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]] as const) {
+        const next = { x: tile.x + dx, y: tile.y + dy };
+        const key = next.y * this.grid.width + next.x;
+        if (seen.has(key) || !isWalkable(this.grid, next.x, next.y)) continue;
+        seen.add(key);
+        queue.push(next);
+      }
+    }
+
+    movers.forEach((character, index) => {
+      const place = spots[index];
+      if (!place || findPath(this.grid, { x: Math.round(character.x), y: Math.round(character.y) }, place) === null) return;
+      // A new order replaces an earlier one.
+      character.queue = character.queue.filter((activity) => !activity.user);
+      if (character.current?.user) character.current = null;
+      character.queue.unshift({
+        action: "sitting",
+        state: "idle",
+        priority: PRIORITY.normal,
+        minMs: 0,
+        maxMs: USER_HOLD_MS,
+        place,
+        count: 1,
+        user: true,
+      });
+      // Whatever the character was showing gives way to the order.
+      character.current = null;
+      assigned.set(character.agentId, place);
+    });
+    return assigned;
+  }
+
+  /** Cancels user orders, so the characters walk back to their desks. */
+  returnHome(agentIds: readonly string[]): void {
+    for (const id of agentIds) {
+      const character = this.characters.get(id);
+      if (!character) continue;
+      character.queue = character.queue.filter((activity) => !activity.user);
+      if (character.current?.user) character.current = null;
+    }
+  }
+
   update(deltaMs: number): void {
     if (this.characters.size === 0) return;
     const occupied = new Map<number, string>();
@@ -252,6 +324,7 @@ export class Simulation {
         state: character.state,
         status: character.status,
         moving,
+        commanded: character.current?.user === true,
       };
     });
   }
