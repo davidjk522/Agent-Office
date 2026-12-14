@@ -29,6 +29,7 @@ export const AGENT_ACTIONS = [
   "talking",
   "celebrating",
   "debugging",
+  "waiting",
 ] as const;
 
 export const AGENT_EVENT_TYPES = [
@@ -50,6 +51,8 @@ export const AGENT_EVENT_TYPES = [
   "notification.received",
   "agent.waiting",
   "agent.status.changed",
+  "turn.completed",
+  "task.created",
 ] as const;
 
 export const EVENT_CONFIDENCES = ["observed", "inferred"] as const;
@@ -57,6 +60,12 @@ export const EVENT_CONFIDENCES = ["observed", "inferred"] as const;
 export const CONNECTION_TYPES = ["delegates", "communicates", "reports_to", "collaborates"] as const;
 
 export const SESSION_STATUSES = ["active", "ended", "unknown"] as const;
+
+export const TASK_STATUSES = ["active", "completed", "failed", "unknown"] as const;
+
+/** Port the local event server prefers; it falls back to a free port when this one is taken. */
+export const DEFAULT_SERVER_PORT = 47821;
+export const MAX_EVENT_BODY_BYTES = 64 * 1024;
 
 /** Order matters: it is the deterministic order rooms are generated and placed in. */
 export const ROOM_CATEGORIES = [

@@ -1,9 +1,20 @@
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import { CHANNELS, type PreloadApi } from "./ipc/channels";
 
+function subscribe<T>(channel: string, listener: (value: T) => void): () => void {
+  const handler = (_event: IpcRendererEvent, value: T) => listener(value);
+  ipcRenderer.on(channel, handler);
+  return () => ipcRenderer.removeListener(channel, handler);
+}
+
 const api: PreloadApi = {
-  loadState: () => ipcRenderer.invoke(CHANNELS.loadState),
-  saveState: (snapshot) => ipcRenderer.invoke(CHANNELS.saveState, snapshot),
+  init: () => ipcRenderer.invoke(CHANNELS.init),
+  command: (command) => ipcRenderer.invoke(CHANNELS.command, command),
+  queryEvents: (query) => ipcRenderer.invoke(CHANNELS.queryEvents, query),
+  mock: (command) => ipcRenderer.invoke(CHANNELS.mock, command),
+  onState: (listener) => subscribe(CHANNELS.state, listener),
+  onEvents: (listener) => subscribe(CHANNELS.events, listener),
+  onNotice: (listener) => subscribe(CHANNELS.notice, listener),
 };
 
 contextBridge.exposeInMainWorld("agentOffice", api);

@@ -2,6 +2,7 @@ import { Texture } from "pixi.js";
 import {
   CHARACTER_IDS,
   TILE_SIZE,
+  type AgentAction,
   type AgentStatus,
   type Direction,
   type FurnitureType,
@@ -241,13 +242,15 @@ const FURNITURE: Record<FurnitureType, { extra: number; paint(paint: Paint, widt
   },
 };
 
-function paintCharacter(paint: Paint, look: CharacterLook, direction: Direction): void {
+function paintCharacter(paint: Paint, look: CharacterLook, direction: Direction, frame: 0 | 1 | 2): void {
   const { skin, hair, shirt, pants } = look;
+  const liftLeft = frame === 1 ? 1 : 0;
+  const liftRight = frame === 2 ? 1 : 0;
   paint("rgba(0, 0, 0, 0.22)", 3, 22, 10, 2);
-  paint("#2c2630", 4, 21, 3, 2);
-  paint("#2c2630", 9, 21, 3, 2);
-  paint(pants, 5, 17, 2, 4);
-  paint(pants, 9, 17, 2, 4);
+  paint("#2c2630", 4, 21 - liftLeft, 3, 2);
+  paint("#2c2630", 9, 21 - liftRight, 3, 2);
+  paint(pants, 5, 17, 2, 4 - liftLeft);
+  paint(pants, 9, 17, 2, 4 - liftRight);
 
   paint(shirt, 4, 10, 8, 7);
   paint(shade(shirt, 0.82), 4, 16, 8, 1);
@@ -276,6 +279,31 @@ function paintCharacter(paint: Paint, look: CharacterLook, direction: Direction)
   const eye = "#2c2630";
   if (direction !== "right") paint(eye, direction === "left" ? 5 : 6, 6, 1, 2);
   if (direction !== "left") paint(eye, direction === "right" ? 10 : 9, 6, 1, 2);
+}
+
+/** 7x7 glyphs for the bubble above a character; `#` is a painted pixel. */
+const ACTION_GLYPHS: Partial<Record<AgentAction, { color: string; rows: readonly string[] }>> = {
+  typing: { color: "#3b5a8a", rows: ["       ", "# # # #", " # # # ", "# # # #", "       ", " ##### ", "       "] },
+  reading: { color: "#8a5a33", rows: ["       ", "### ###", "# ### #", "# # # #", "# # # #", "### ###", "       "] },
+  searching: { color: "#2f6f3c", rows: [" ###   ", "#   #  ", "#   #  ", "#   #  ", " ###   ", "    ## ", "     ##"] },
+  running_command: { color: "#2c2630", rows: ["       ", "#      ", " #     ", "  #    ", " #     ", "#  ####", "       "] },
+  talking: { color: "#4a6fa5", rows: ["       ", "       ", "       ", "#  #  #", "#  #  #", "       ", "       "] },
+  celebrating: { color: "#e0a81f", rows: ["   #   ", "   #   ", "#######", " ##### ", " ## ## ", "##   ##", "       "] },
+  debugging: { color: "#d63a31", rows: ["  ###  ", "  ###  ", "  ###  ", "   #   ", "       ", "  ###  ", "  ###  "] },
+  waiting: { color: "#b8862b", rows: ["#######", " #   # ", "  # #  ", "   #   ", "  # #  ", " #   # ", "#######"] },
+};
+
+function paintActionIcon(paint: Paint, glyph: { color: string; rows: readonly string[] }): void {
+  paint("#2c2630", 1, 0, 9, 11);
+  paint("#2c2630", 0, 1, 11, 9);
+  paint("#fff8e7", 1, 1, 9, 9);
+  paint("#2c2630", 4, 11, 3, 1);
+  paint("#2c2630", 5, 12, 1, 1);
+  glyph.rows.forEach((row, y) => {
+    for (let x = 0; x < row.length; x++) {
+      if (row[x] === "#") paint(glyph.color, x + 2, y + 2);
+    }
+  });
 }
 
 function paintStatus(paint: Paint, status: AgentStatus): void {
@@ -324,14 +352,18 @@ export function createPlaceholderAtlas(): SpriteAtlas {
         sprite.paint(paint, width, height),
       );
     },
-    character(characterId, direction, shirtColor) {
+    character(characterId, direction, shirtColor, frame = 0) {
       const look = (LOOKS as Record<string, CharacterLook>)[characterId] ?? DEFAULT_LOOK;
       const dressed = shirtColor ? { ...look, shirt: shirtColor } : look;
-      return texture(`character:${characterId}:${direction}:${shirtColor ?? ""}`, 16, 24, (paint) =>
-        paintCharacter(paint, dressed, direction),
+      return texture(`character:${characterId}:${direction}:${shirtColor ?? ""}:${frame}`, 16, 24, (paint) =>
+        paintCharacter(paint, dressed, direction, frame),
       );
     },
     status: (status) => texture(`status:${status}`, 7, 7, (paint) => paintStatus(paint, status)),
+    actionIcon(action) {
+      const glyph = ACTION_GLYPHS[action];
+      return glyph ? texture(`action:${action}`, 11, 13, (paint) => paintActionIcon(paint, glyph)) : null;
+    },
     destroy() {
       for (const cached of cache.values()) cached.destroy(true);
       cache.clear();

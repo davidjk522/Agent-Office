@@ -1,9 +1,11 @@
 import { useMemo, useRef, useState, type ChangeEvent } from "react";
-import { classifyRole } from "@agent-office/core";
+import { classifyRole, type EngineCommand } from "@agent-office/core";
 import { MAX_CONFIG_BYTES, ROOM_NAMES, type Agent } from "@agent-office/shared";
 import sampleTeam from "../../../../../examples/sample-team.json";
 import { useOfficeStore, type ActionResult } from "../store/officeStore";
 import { AgentForm } from "./AgentForm";
+
+const run = (command: EngineCommand) => useOfficeStore.getState().run(command);
 
 type Editing = { mode: "add" } | { mode: "edit"; agentId: string } | null;
 
@@ -41,7 +43,7 @@ export function TeamPanel() {
     return result.ok;
   };
 
-  const importText = (text: string): boolean => {
+  const importText = async (text: string): Promise<boolean> => {
     let raw: unknown;
     try {
       raw = JSON.parse(text);
@@ -49,7 +51,7 @@ export function TeamPanel() {
       setErrors([`This is not valid JSON: ${error instanceof Error ? error.message : String(error)}`]);
       return false;
     }
-    return report(useOfficeStore.getState().importConfig(raw));
+    return report(await run({ type: "importConfig", raw }));
   };
 
   const importFile = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -60,7 +62,7 @@ export function TeamPanel() {
       setErrors([`"${file.name}" is too large to be an agent configuration.`]);
       return;
     }
-    importText(await file.text());
+    await importText(await file.text());
   };
 
   const editedAgent = editing?.mode === "edit" ? agents.find((agent) => agent.id === editing.agentId) : undefined;
@@ -76,7 +78,7 @@ export function TeamPanel() {
           <button type="button" onClick={() => setPasteOpen((open) => !open)}>
             Paste JSON
           </button>
-          <button type="button" onClick={() => report(useOfficeStore.getState().importConfig(sampleTeam))}>
+          <button type="button" onClick={() => void run({ type: "importConfig", raw: sampleTeam }).then(report)}>
             Sample team
           </button>
           <input
@@ -104,10 +106,11 @@ export function TeamPanel() {
                 className="primary"
                 disabled={pasted.trim() === ""}
                 onClick={() => {
-                  if (importText(pasted)) {
+                  void importText(pasted).then((imported) => {
+                    if (!imported) return;
                     setPasted("");
                     setPasteOpen(false);
-                  }
+                  });
                 }}
               >
                 Import
@@ -138,8 +141,8 @@ export function TeamPanel() {
           <AgentForm
             agents={agents}
             onCancel={() => setEditing(null)}
-            onSubmit={(input) => {
-              const result = useOfficeStore.getState().saveAgent(input);
+            onSubmit={async (input) => {
+              const result = await run({ type: "saveAgent", input });
               if (result.ok) setEditing(null);
               return result;
             }}
@@ -156,8 +159,8 @@ export function TeamPanel() {
                   agents={agents}
                   agent={agent}
                   onCancel={() => setEditing(null)}
-                  onSubmit={(input) => {
-                    const result = useOfficeStore.getState().saveAgent(input, agent.id);
+                  onSubmit={async (input) => {
+                    const result = await run({ type: "saveAgent", input, originalId: agent.id });
                     if (result.ok) setEditing(null);
                     return result;
                   }}
@@ -178,6 +181,7 @@ export function TeamPanel() {
                   <strong>{agent.name}</strong>
                   <span>
                     {agent.role} · {ROOM_NAMES[classifyRole(agent).category]}
+                    {agent.discovered ? " · discovered" : ""}
                   </span>
                 </button>
                 <button type="button" title={`Edit ${agent.name}`} onClick={() => setEditing({ mode: "edit", agentId: agent.id })}>
@@ -186,7 +190,7 @@ export function TeamPanel() {
                 <button
                   type="button"
                   title={`Remove ${agent.name}`}
-                  onClick={() => report(useOfficeStore.getState().removeAgent(agent.id))}
+                  onClick={() => void run({ type: "removeAgent", agentId: agent.id }).then(report)}
                 >
                   Remove
                 </button>

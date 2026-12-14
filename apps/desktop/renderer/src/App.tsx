@@ -1,16 +1,20 @@
 import { useEffect, useState } from "react";
 import sampleTeam from "../../../../examples/sample-team.json";
+import { FeedPanel } from "./components/FeedPanel";
 import { InspectorPanel } from "./components/InspectorPanel";
 import { OfficePanel } from "./components/OfficePanel";
+import { SetupPanel } from "./components/SetupPanel";
 import { TeamPanel } from "./components/TeamPanel";
 import { OfficeView } from "./game/OfficeView";
 import { useOfficeStore } from "./store/officeStore";
 
-const PANEL_WIDTH = 360;
+const PANEL_WIDTH = 380;
 const TABS = [
   ["team", "Team"],
-  ["inspector", "Inspector"],
+  ["inspector", "Agent"],
+  ["feed", "Feed"],
   ["office", "Office"],
+  ["setup", "Setup"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
@@ -52,7 +56,7 @@ export function App() {
             <button
               type="button"
               className="primary"
-              onClick={() => useOfficeStore.getState().importConfig(sampleTeam)}
+              onClick={() => void useOfficeStore.getState().run({ type: "importConfig", raw: sampleTeam })}
             >
               Load sample team
             </button>
@@ -90,7 +94,9 @@ export function App() {
           <div className="panel-body">
             {tab === "team" && <TeamPanel />}
             {tab === "inspector" && <InspectorPanel />}
+            {tab === "feed" && <FeedPanel />}
             {tab === "office" && <OfficePanel />}
+            {tab === "setup" && <SetupPanel />}
           </div>
         </aside>
       )}

@@ -1,0 +1,136 @@
+import {
+  EventGateway,
+  MOCK_TRIGGERS,
+  MockGenerator,
+  OfficeEngine,
+  type EngineStorage,
+  type MockTrigger,
+} from "@agent-office/core";
+import type { AgentEvent, EventAdapter, Office } from "@agent-office/shared";
+import type { InitialState, MockCommand, MockStatus, StateUpdate } from "./ipc/channels";
+
+export type HostListener = {
+  state(update: StateUpdate): void;
+  events(events: AgentEvent[]): void;
+  notice(message: string): void;
+};
+
+const PUSH_INTERVAL_MS = 30;
+const MOCK_INTERVAL_MS = 650;
+const RECENT_EVENTS = 300;
+
+/**
+ * Runs the engine for the desktop app: wires the event gateway, batches pushes to the window,
+ * and drives the mock generator. It has no Electron dependency.
+ */
+export class OfficeHost {
+  readonly engine: OfficeEngine;
+  readonly gateway: EventGateway;
+  private readonly mock = new MockGenerator(Date.now());
+  private mockTimer: ReturnType<typeof setInterval> | null = null;
+  private pushTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingEvents: AgentEvent[] = [];
+  private stateChanged = false;
+  private sentOffice: Office | null | undefined;
+  private listener: HostListener | null = null;
+  private notice: string | null = null;
+
+  constructor(storage: EngineStorage, adapters: readonly EventAdapter[], startupNotice: string | null = null) {
+    this.notice = startupNotice;
+    this.engine = new OfficeEngine(storage);
+    this.gateway = new EventGateway(this.engine, adapters);
+    try {
+      this.engine.load();
+    } catch (error) {
+      this.notice = `The saved office could not be read: ${error instanceof Error ? error.message : String(error)}`;
+    }
+
+    this.engine.onState(() => {
+      this.stateChanged = true;
+      this.schedulePush();
+    });
+    this.engine.onEvent((event) => {
+      this.pendingEvents.push(event);
+      this.schedulePush();
+    });
+    this.engine.onError((message) => {
+      this.notice = message;
+      this.listener?.notice(message);
+    });
+  }
+
+  /** Everything a window needs when it opens. Also starts pushing updates to `listener`. */
+  connect(listener: HostListener): InitialState {
+    this.listener = listener;
+    const state = this.engine.getState();
+    this.sentOffice = state.office;
+    return {
+      state,
+      recentEvents: this.engine.queryEvents({ order: "desc", limit: RECENT_EVENTS }).reverse(),
+      mock: this.mockStatus(),
+      notice: this.notice,
+    };
+  }
+
+  disconnect(): void {
+    this.listener = null;
+  }
+
+  mockControl(raw: unknown): MockStatus {
+    const command = raw as Partial<MockCommand> | null;
+    if (command?.action === "start" && !this.mockTimer) {
+      this.mockTimer = setInterval(() => this.emitMock(this.mock.next(this.engine.getState().agents, Date.now())), MOCK_INTERVAL_MS);
+    } else if (command?.action === "stop") {
+      this.stopMock();
+    } else if (
+      command?.action === "trigger" &&
+      typeof command.agentId === "string" &&
+      (MOCK_TRIGGERS as readonly string[]).includes(String(command.trigger))
+    ) {
+      const { agents } = this.engine.getState();
+      if (agents.some((agent) => agent.id === command.agentId)) {
+        this.emitMock(this.mock.trigger(command.trigger as MockTrigger, command.agentId, agents, Date.now()));
+      }
+    }
+    return this.mockStatus();
+  }
+
+  dispose(): void {
+    this.stopMock();
+    if (this.pushTimer) clearTimeout(this.pushTimer);
+    this.pushTimer = null;
+    this.listener = null;
+    this.engine.flush();
+  }
+
+  private emitMock(events: readonly unknown[]): void {
+    if (events.length > 0) this.gateway.ingest("custom", events);
+  }
+
+  private stopMock(): void {
+    if (this.mockTimer) clearInterval(this.mockTimer);
+    this.mockTimer = null;
+  }
+
+  private mockStatus(): MockStatus {
+    return { running: this.mockTimer !== null };
+  }
+
+  private schedulePush(): void {
+    if (this.pushTimer || !this.listener) return;
+    this.pushTimer = setTimeout(() => {
+      this.pushTimer = null;
+      const listener = this.listener;
+      if (!listener) return;
+      // State goes first so the window knows about new agents before their events arrive.
+      if (this.stateChanged) {
+        this.stateChanged = false;
+        const { office, ...rest } = this.engine.getState();
+        const update: StateUpdate = office === this.sentOffice ? rest : { ...rest, office };
+        this.sentOffice = office;
+        listener.state(update);
+      }
+      if (this.pendingEvents.length > 0) listener.events(this.pendingEvents.splice(0));
+    }, PUSH_INTERVAL_MS);
+  }
+}

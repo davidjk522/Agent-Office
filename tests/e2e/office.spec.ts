@@ -64,7 +64,9 @@ test("imports a team, generates the office and restores it after a restart", asy
   await expect(page.getByTestId("team-summary")).toHaveText("5 agents · 5 rooms");
 
   await page.getByRole("tab", { name: "Office" }).click();
-  await page.locator('li[data-room-id="room-research"]').getByLabel("Lock").check();
+  const lock = page.locator('li[data-room-id="room-research"]').getByLabel("Lock");
+  await lock.click();
+  await expect(lock).toBeChecked();
   await expect.poll(() => canvasStats(page)).toMatchObject({ rooms: 5, characters: 5 });
 
   await quit();
@@ -78,6 +80,54 @@ test("imports a team, generates the office and restores it after a restart", asy
   await expect(page.locator('li[data-room-id="room-research"]').getByLabel("Lock")).toBeChecked();
   await expect(page.locator('li[data-room-id="room-development"]')).toContainText("2 of 2 desks in use");
 
+  expect(problems).toEqual([]);
+});
+
+test("characters react to simulated events and the feed records them", async () => {
+  const page = await launch();
+  await page.getByRole("button", { name: "Sample team", exact: true }).click();
+  await expect(page.getByTestId("team-summary")).toHaveText("5 agents · 6 rooms");
+  const character = (agentId: string) => page.evaluate((id) => window.__agentOfficeDebug?.character(id) ?? null, agentId);
+  const trigger = async (label: string) => {
+    await page.getByRole("tab", { name: "Setup" }).click();
+    await page.getByTestId("mock-triggers").getByRole("button", { name: label, exact: true }).click();
+  };
+
+  await page.locator('li[data-agent-id="tester"] .agent-main').click();
+  await expect(page.getByTestId("agent-status")).toHaveText("unknown");
+  await trigger("Run command");
+  await expect.poll(() => character("tester")).toMatchObject({ action: "running_command", status: "working" });
+  await trigger("Tool fails");
+  await expect.poll(() => character("tester")).toMatchObject({ action: "debugging", state: "debugging" });
+  await trigger("Complete task");
+  await expect.poll(() => character("tester"), { timeout: 10_000 }).toMatchObject({ action: "celebrating" });
+  await page.getByRole("tab", { name: "Agent" }).click();
+  await expect(page.getByTestId("agent-status")).toHaveText("completed");
+
+  await page.getByRole("tab", { name: "Team" }).click();
+  await page.locator('li[data-agent-id="orchestrator"] .agent-main').click();
+  await trigger("Delegate");
+  await expect.poll(() => character("orchestrator")).toMatchObject({ action: "walking", moving: true });
+
+  await page.getByRole("tab", { name: "Feed" }).click();
+  const rows = page.locator("[data-testid=event-list] li");
+  await expect(rows.filter({ hasText: "Bash failed: 2 tests failed" })).toHaveCount(1);
+  await expect(rows.filter({ hasText: "Assigned task to" })).toHaveCount(1);
+  await page.getByLabel("Filter by event type").selectOption("tool.failed");
+  await expect(rows).toHaveCount(1);
+  await page.getByLabel("Filter by event type").selectOption("");
+  await page.getByLabel("Filter by agent").selectOption("orchestrator");
+  await expect(rows).toHaveCount(1);
+  await page.getByLabel("Filter by agent").selectOption("");
+
+  await page.getByRole("tab", { name: "Setup" }).click();
+  await page.getByRole("button", { name: "Start mock activity" }).click();
+  const busy = async () => {
+    const views = await Promise.all(["researcher", "coder", "reviewer", "tester", "orchestrator"].map(character));
+    return views.filter((view) => view && view.status !== "unknown").length;
+  };
+  await expect.poll(busy, { timeout: 30_000 }).toBeGreaterThanOrEqual(3);
+  await page.getByRole("button", { name: "Stop mock activity" }).click();
   expect(problems).toEqual([]);
 });
 

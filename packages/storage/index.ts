@@ -1,13 +1,19 @@
 import type { DatabaseSync } from "node:sqlite";
 import {
+  AgentConnectionSchema,
+  AgentEventSchema,
+  AgentSessionSchema,
   OfficeSnapshotSchema,
-  type Agent,
-  type CharacterState,
-  type Office,
+  SettingsSchema,
+  TaskSchema,
+  type AgentEvent,
+  type EventQuery,
   type OfficeSnapshot,
+  type Settings,
 } from "@agent-office/shared";
+import type { EngineStorage, RuntimeRecords } from "@agent-office/core";
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -89,14 +95,59 @@ CREATE TABLE IF NOT EXISTS character_states (
   direction TEXT NOT NULL,
   animation_queue TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS agent_events (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  id TEXT NOT NULL UNIQUE,
+  source TEXT NOT NULL,
+  source_session_id TEXT NOT NULL,
+  agent_id TEXT,
+  task_id TEXT,
+  type TEXT NOT NULL,
+  timestamp INTEGER NOT NULL,
+  payload TEXT NOT NULL,
+  confidence TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS agent_events_time ON agent_events (timestamp);
+CREATE INDEX IF NOT EXISTS agent_events_agent ON agent_events (agent_id, timestamp);
+CREATE TABLE IF NOT EXISTS agent_sessions (
+  id TEXT PRIMARY KEY,
+  agent_id TEXT NOT NULL,
+  source_session_id TEXT NOT NULL,
+  workspace_path TEXT,
+  status TEXT NOT NULL,
+  started_at INTEGER NOT NULL,
+  ended_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS tasks (
+  id TEXT PRIMARY KEY,
+  agent_id TEXT,
+  title TEXT,
+  status TEXT NOT NULL,
+  source TEXT NOT NULL,
+  source_session_id TEXT NOT NULL,
+  started_at INTEGER NOT NULL,
+  ended_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS connections (
+  id TEXT PRIMARY KEY,
+  from_agent_id TEXT NOT NULL,
+  to_agent_id TEXT NOT NULL,
+  type TEXT NOT NULL,
+  last_interaction_at INTEGER,
+  interaction_count INTEGER
+);
 `;
 
 type Row = Record<string, unknown>;
+type SqlValue = string | number | null;
 
 const text = (value: unknown): string => (typeof value === "string" ? value : String(value));
 const optionalText = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
 const optionalNumber = (value: unknown): number | undefined => (typeof value === "number" ? value : undefined);
-const list = (value: unknown): unknown => JSON.parse(text(value));
+const json = (value: unknown): unknown => JSON.parse(text(value));
+/** Leaves out keys whose value is undefined, so optional fields round-trip as absent. */
+const compact = (record: Record<string, unknown>): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(record).filter(([, value]) => value !== undefined));
 
 function loadSqlite(): typeof import("node:sqlite") {
   // Resolved at runtime so bundlers and test runners never try to resolve the built-in themselves.
@@ -105,8 +156,8 @@ function loadSqlite(): typeof import("node:sqlite") {
   return sqlite;
 }
 
-/** Local SQLite persistence for the agent team and its office layout. */
-export class OfficeStore {
+/** Local SQLite persistence for the team, its office, and the event history. */
+export class OfficeStore implements EngineStorage {
   private readonly db: DatabaseSync;
 
   /** @param location A file path, or ":memory:" for a throwaway database. */
@@ -115,12 +166,10 @@ export class OfficeStore {
     this.db = new DatabaseSync(location);
     this.db.exec("PRAGMA journal_mode = WAL;");
     this.db.exec(SCHEMA);
-    this.db
-      .prepare("INSERT INTO meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO NOTHING")
-      .run(String(SCHEMA_VERSION));
+    this.migrate();
   }
 
-  /** Replaces the stored state with the snapshot, atomically. */
+  /** Replaces the stored team and office with the snapshot, atomically. */
   saveSnapshot(snapshot: OfficeSnapshot, savedAt: number = Date.now()): void {
     const { agents, office, characters } = OfficeSnapshotSchema.parse(snapshot);
     this.transaction(() => {
@@ -130,8 +179,8 @@ export class OfficeStore {
 
       const insertAgent = this.db.prepare(
         `INSERT INTO agents (id, sort_order, name, role, source, parent_agent_id, responsibilities, tools,
-           status, current_task_id, character_id, color, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           status, current_task_id, character_id, color, created_at, updated_at, discovered)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       agents.forEach((agent, index) => {
         insertAgent.run(
@@ -149,6 +198,7 @@ export class OfficeStore {
           agent.appearance.color ?? null,
           agent.createdAt,
           agent.updatedAt,
+          agent.discovered ? 1 : 0,
         );
       });
 
@@ -247,25 +297,23 @@ export class OfficeStore {
     const rows = (table: string, where = "") =>
       this.db.prepare(`SELECT * FROM ${table} ${where} ORDER BY sort_order`).all(...(where ? [officeId] : [])) as Row[];
 
-    const agents = rows("agents").map((row) => {
-      const parentAgentId = optionalText(row.parent_agent_id);
-      const currentTaskId = optionalText(row.current_task_id);
-      const color = optionalText(row.color);
-      return {
+    const agents = rows("agents").map((row) =>
+      compact({
         id: row.id,
         name: row.name,
         role: row.role,
         source: row.source,
-        ...(parentAgentId !== undefined ? { parentAgentId } : {}),
-        responsibilities: list(row.responsibilities),
-        tools: list(row.tools),
+        parentAgentId: optionalText(row.parent_agent_id),
+        responsibilities: json(row.responsibilities),
+        tools: json(row.tools),
         status: row.status,
-        ...(currentTaskId !== undefined ? { currentTaskId } : {}),
-        appearance: { characterId: row.character_id, ...(color !== undefined ? { color } : {}) },
+        currentTaskId: optionalText(row.current_task_id),
+        appearance: compact({ characterId: row.character_id, color: optionalText(row.color) }),
+        discovered: row.discovered === 1 ? true : undefined,
         createdAt: row.created_at,
         updatedAt: row.updated_at,
-      };
-    });
+      }),
+    );
 
     const office = {
       id: officeId,
@@ -278,13 +326,12 @@ export class OfficeStore {
         name: row.name,
         category: row.category,
         bounds: { x: row.x, y: row.y, width: row.width, height: row.height },
-        assignedAgentIds: list(row.assigned_agent_ids),
+        assignedAgentIds: json(row.assigned_agent_ids),
         door: { x: row.door_x, y: row.door_y },
         locked: row.locked === 1,
       })),
-      desks: rows("desks", "WHERE office_id = ?").map((row) => {
-        const agentId = optionalText(row.agent_id);
-        return {
+      desks: rows("desks", "WHERE office_id = ?").map((row) =>
+        compact({
           id: row.id,
           roomId: row.room_id,
           x: row.x,
@@ -292,9 +339,9 @@ export class OfficeStore {
           width: row.width,
           height: row.height,
           seat: { x: row.seat_x, y: row.seat_y },
-          ...(agentId !== undefined ? { agentId } : {}),
-        };
-      }),
+          agentId: optionalText(row.agent_id),
+        }),
+      ),
       furniture: rows("furniture", "WHERE office_id = ?").map((row) => ({
         id: row.id,
         roomId: row.room_id,
@@ -307,26 +354,207 @@ export class OfficeStore {
       })),
     };
 
-    const characters = rows("character_states").map((row) => {
-      const targetX = optionalNumber(row.target_x);
-      const targetY = optionalNumber(row.target_y);
-      return {
+    const characters = rows("character_states").map((row) =>
+      compact({
         agentId: row.agent_id,
         x: row.x,
         y: row.y,
-        ...(targetX !== undefined ? { targetX } : {}),
-        ...(targetY !== undefined ? { targetY } : {}),
+        targetX: optionalNumber(row.target_x),
+        targetY: optionalNumber(row.target_y),
         action: row.action,
         direction: row.direction,
-        animationQueue: list(row.animation_queue),
-      };
-    });
+        animationQueue: json(row.animation_queue),
+      }),
+    );
 
     return OfficeSnapshotSchema.parse({ agents, office, characters });
   }
 
+  /** Sessions, tasks and connections. Rows that no longer validate are skipped. */
+  loadRuntime(): RuntimeRecords {
+    const all = (table: string) => this.db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all() as Row[];
+    const valid = <T>(schema: { safeParse(value: unknown): { success: true; data: T } | { success: false } }, values: unknown[]) =>
+      values.flatMap((value) => {
+        const parsed = schema.safeParse(value);
+        return parsed.success ? [parsed.data] : [];
+      });
+
+    return {
+      sessions: valid(
+        AgentSessionSchema,
+        all("agent_sessions").map((row) =>
+          compact({
+            id: row.id,
+            agentId: row.agent_id,
+            sourceSessionId: row.source_session_id,
+            workspacePath: optionalText(row.workspace_path),
+            status: row.status,
+            startedAt: row.started_at,
+            endedAt: optionalNumber(row.ended_at),
+          }),
+        ),
+      ),
+      tasks: valid(
+        TaskSchema,
+        all("tasks").map((row) =>
+          compact({
+            id: row.id,
+            agentId: optionalText(row.agent_id),
+            title: optionalText(row.title),
+            status: row.status,
+            source: row.source,
+            sourceSessionId: row.source_session_id,
+            startedAt: row.started_at,
+            endedAt: optionalNumber(row.ended_at),
+          }),
+        ),
+      ),
+      connections: valid(
+        AgentConnectionSchema,
+        all("connections").map((row) =>
+          compact({
+            id: row.id,
+            fromAgentId: row.from_agent_id,
+            toAgentId: row.to_agent_id,
+            type: row.type,
+            lastInteractionAt: optionalNumber(row.last_interaction_at),
+            interactionCount: optionalNumber(row.interaction_count),
+          }),
+        ),
+      ),
+    };
+  }
+
+  saveRuntime(records: RuntimeRecords): void {
+    this.transaction(() => {
+      for (const table of ["agent_sessions", "tasks", "connections"]) this.db.exec(`DELETE FROM ${table}`);
+
+      const insertSession = this.db.prepare("INSERT INTO agent_sessions VALUES (?, ?, ?, ?, ?, ?, ?)");
+      for (const s of records.sessions) {
+        insertSession.run(s.id, s.agentId, s.sourceSessionId, s.workspacePath ?? null, s.status, s.startedAt, s.endedAt ?? null);
+      }
+      const insertTask = this.db.prepare("INSERT INTO tasks VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+      for (const t of records.tasks) {
+        insertTask.run(t.id, t.agentId ?? null, t.title ?? null, t.status, t.source, t.sourceSessionId, t.startedAt, t.endedAt ?? null);
+      }
+      const insertConnection = this.db.prepare("INSERT INTO connections VALUES (?, ?, ?, ?, ?, ?)");
+      for (const c of records.connections) {
+        insertConnection.run(c.id, c.fromAgentId, c.toAgentId, c.type, c.lastInteractionAt ?? null, c.interactionCount ?? null);
+      }
+    });
+  }
+
+  loadSettings(): Partial<Settings> {
+    const row = this.db.prepare("SELECT value FROM meta WHERE key = 'settings'").get() as Row | undefined;
+    if (!row) return {};
+    try {
+      const parsed = SettingsSchema.partial().safeParse(json(row.value));
+      return parsed.success ? parsed.data : {};
+    } catch {
+      return {};
+    }
+  }
+
+  saveSettings(settings: Settings): void {
+    this.db
+      .prepare("INSERT INTO meta (key, value) VALUES ('settings', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+      .run(JSON.stringify(SettingsSchema.parse(settings)));
+  }
+
+  appendEvents(events: readonly AgentEvent[]): void {
+    if (events.length === 0) return;
+    const insert = this.db.prepare(
+      `INSERT OR IGNORE INTO agent_events (id, source, source_session_id, agent_id, task_id, type, timestamp, payload, confidence)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    const write = () => {
+      for (const event of events) {
+        insert.run(
+          event.id,
+          event.source,
+          event.sourceSessionId,
+          event.agentId ?? null,
+          event.taskId ?? null,
+          event.type,
+          event.timestamp,
+          JSON.stringify(event.payload),
+          event.confidence,
+        );
+      }
+    };
+    if (events.length === 1) write();
+    else this.transaction(write);
+  }
+
+  queryEvents(query: EventQuery): AgentEvent[] {
+    const where: string[] = [];
+    const values: SqlValue[] = [];
+    if (query.since !== undefined) {
+      where.push("timestamp >= ?");
+      values.push(query.since);
+    }
+    if (query.until !== undefined) {
+      where.push("timestamp <= ?");
+      values.push(query.until);
+    }
+    if (query.agentId !== undefined) {
+      where.push("agent_id = ?");
+      values.push(query.agentId);
+    }
+    const direction = query.order === "desc" ? "DESC" : "ASC";
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM agent_events ${where.length > 0 ? `WHERE ${where.join(" AND ")}` : ""}
+         ORDER BY timestamp ${direction}, seq ${direction} LIMIT ?`,
+      )
+      .all(...values, query.limit ?? 1000) as Row[];
+
+    return rows.flatMap((row) => {
+      try {
+        const parsed = AgentEventSchema.safeParse(
+          compact({
+            id: row.id,
+            source: row.source,
+            sourceSessionId: row.source_session_id,
+            agentId: optionalText(row.agent_id),
+            taskId: optionalText(row.task_id),
+            type: row.type,
+            timestamp: row.timestamp,
+            payload: json(row.payload),
+            confidence: row.confidence,
+          }),
+        );
+        return parsed.success ? [parsed.data] : [];
+      } catch {
+        return [];
+      }
+    });
+  }
+
+  pruneEvents(olderThan: number, maxCount: number): number {
+    const byAge = this.db.prepare("DELETE FROM agent_events WHERE timestamp < ?").run(olderThan);
+    const byCount = this.db
+      .prepare("DELETE FROM agent_events WHERE seq <= (SELECT seq FROM agent_events ORDER BY seq DESC LIMIT 1 OFFSET ?)")
+      .run(maxCount);
+    return Number(byAge.changes) + Number(byCount.changes);
+  }
+
+  clearEvents(): void {
+    this.db.exec("DELETE FROM agent_events");
+  }
+
   close(): void {
     this.db.close();
+  }
+
+  private migrate(): void {
+    const columns = this.db.prepare("PRAGMA table_info(agents)").all() as Row[];
+    if (!columns.some((column) => column.name === "discovered")) {
+      this.db.exec("ALTER TABLE agents ADD COLUMN discovered INTEGER NOT NULL DEFAULT 0");
+    }
+    this.db
+      .prepare("INSERT INTO meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+      .run(String(SCHEMA_VERSION));
   }
 
   private transaction(work: () => void): void {
@@ -340,5 +568,3 @@ export class OfficeStore {
     }
   }
 }
-
-export type { Agent, CharacterState, Office, OfficeSnapshot };

@@ -1,25 +1,60 @@
 import path from "node:path";
-import { app, BrowserWindow, ipcMain, shell } from "electron";
+import { app, BrowserWindow, ipcMain, shell, type IpcMainInvokeEvent } from "electron";
+import { createCustomAdapter } from "@agent-office/adapters/custom";
+import { MemoryStorage, type EngineStorage } from "@agent-office/core";
 import { OfficeStore } from "@agent-office/storage";
-import { registerStateIpc } from "./ipc/state";
+import { CHANNELS } from "./ipc/channels";
+import { OfficeHost } from "./officeHost";
 
 // Lets tests and side-by-side installs use an isolated data directory.
 const userDataOverride = process.env.AGENT_OFFICE_USER_DATA;
 if (userDataOverride) app.setPath("userData", path.resolve(userDataOverride));
 
 const devServerUrl = process.env.VITE_DEV_SERVER_URL;
+const FLUSH_INTERVAL_MS = 2000;
+const SWEEP_INTERVAL_MS = 5000;
+const PRUNE_INTERVAL_MS = 30 * 60_000;
 
 let mainWindow: BrowserWindow | null = null;
 let store: OfficeStore | null = null;
-let storeError: string | null = null;
+let host: OfficeHost | null = null;
+const timers: Array<ReturnType<typeof setInterval>> = [];
 
-function openStore(): void {
+function openStorage(): { storage: EngineStorage; notice: string | null } {
   try {
     store = new OfficeStore(path.join(app.getPath("userData"), "agent-office.sqlite"));
+    return { storage: store, notice: null };
   } catch (error) {
-    storeError = `The local database could not be opened: ${error instanceof Error ? error.message : String(error)}`;
-    console.error(storeError);
+    const reason = error instanceof Error ? error.message : String(error);
+    console.error(`The local database could not be opened: ${reason}`);
+    return {
+      storage: new MemoryStorage(),
+      notice: `The local database could not be opened, so nothing will be saved this session: ${reason}`,
+    };
   }
+}
+
+function send(channel: string, value: unknown): void {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, value);
+}
+
+function registerIpc(officeHost: OfficeHost): void {
+  const trusted = (event: IpcMainInvokeEvent) => mainWindow !== null && event.sender === mainWindow.webContents;
+  const handle = <T>(channel: string, fallback: T, handler: (payload: unknown) => T) => {
+    ipcMain.handle(channel, (event, payload: unknown) => (trusted(event) ? handler(payload) : fallback));
+  };
+
+  ipcMain.handle(CHANNELS.init, (event) => {
+    if (!trusted(event)) throw new Error("Untrusted sender.");
+    return officeHost.connect({
+      state: (update) => send(CHANNELS.state, update),
+      events: (events) => send(CHANNELS.events, events),
+      notice: (message) => send(CHANNELS.notice, message),
+    });
+  });
+  handle(CHANNELS.command, { ok: false, errors: ["Untrusted sender."] }, (payload) => officeHost.engine.execute(payload));
+  handle(CHANNELS.queryEvents, [], (payload) => officeHost.engine.queryEvents(payload));
+  handle(CHANNELS.mock, { running: false }, (payload) => officeHost.mockControl(payload));
 }
 
 function createWindow(): void {
@@ -65,13 +100,17 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   void app.whenReady().then(() => {
-    openStore();
-    registerStateIpc(
-      ipcMain,
-      () => store,
-      (event) => mainWindow !== null && event.sender === mainWindow.webContents,
-      () => storeError,
+    const { storage, notice } = openStorage();
+    const officeHost = new OfficeHost(storage, [createCustomAdapter()], notice);
+    host = officeHost;
+    officeHost.engine.pruneEvents();
+    timers.push(
+      setInterval(() => officeHost.engine.flush(), FLUSH_INTERVAL_MS),
+      setInterval(() => officeHost.engine.sweep(), SWEEP_INTERVAL_MS),
+      setInterval(() => officeHost.engine.pruneEvents(), PRUNE_INTERVAL_MS),
     );
+
+    registerIpc(officeHost);
     createWindow();
     app.on("activate", () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
@@ -83,6 +122,9 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.on("will-quit", () => {
+    for (const timer of timers.splice(0)) clearInterval(timer);
+    host?.dispose();
+    host = null;
     store?.close();
     store = null;
   });

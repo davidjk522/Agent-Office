@@ -21,8 +21,10 @@ export function OfficePanel() {
             type="button"
             className="primary"
             onClick={() => {
-              const result = useOfficeStore.getState().regenerateOffice();
-              setErrors(result.ok ? [] : result.errors);
+              void useOfficeStore
+                .getState()
+                .run({ type: "regenerateOffice" })
+                .then((result) => setErrors(result.ok ? [] : result.errors));
             }}
           >
             Regenerate office
@@ -61,7 +63,11 @@ export function OfficePanel() {
                   <input
                     type="checkbox"
                     checked={room.locked}
-                    onChange={(event) => useOfficeStore.getState().setRoomLocked(room.id, event.target.checked)}
+                    onChange={(event) =>
+                      void useOfficeStore
+                        .getState()
+                        .run({ type: "setRoomLocked", roomId: room.id, locked: event.target.checked })
+                    }
                   />
                   Lock
                 </label>

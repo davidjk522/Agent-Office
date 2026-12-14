@@ -1,0 +1,11 @@
+{
+  "name": "@agent-office/adapters",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./custom": "./custom/index.ts",
+    "./claude-code": "./claude-code/index.ts",
+    "./copilot": "./copilot/index.ts"
+  }
+}

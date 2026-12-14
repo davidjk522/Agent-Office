@@ -12,6 +12,10 @@ import type {
   AgentEventSchema,
   AgentEventTypeSchema,
   AgentSessionSchema,
+  DiscoveredAgentSchema,
+  EventQuerySchema,
+  SettingsSchema,
+  TaskSchema,
 } from "../schemas/event";
 import type {
   BoundsSchema,
@@ -41,6 +45,10 @@ export type AgentEvent = z.infer<typeof AgentEventSchema>;
 export type AgentEventType = z.infer<typeof AgentEventTypeSchema>;
 export type AgentSession = z.infer<typeof AgentSessionSchema>;
 export type AgentConnection = z.infer<typeof AgentConnectionSchema>;
+export type Task = z.infer<typeof TaskSchema>;
+export type Settings = z.infer<typeof SettingsSchema>;
+export type EventQuery = z.infer<typeof EventQuerySchema>;
+export type DiscoveredAgent = z.infer<typeof DiscoveredAgentSchema>;
 
 export type Point = z.infer<typeof PointSchema>;
 export type Bounds = z.infer<typeof BoundsSchema>;
@@ -53,3 +61,22 @@ export type Furniture = z.infer<typeof FurnitureSchema>;
 export type Office = z.infer<typeof OfficeSchema>;
 export type CharacterState = z.infer<typeof CharacterStateSchema>;
 export type OfficeSnapshot = z.infer<typeof OfficeSnapshotSchema>;
+
+/** One event produced by an adapter, before the gateway assigns ids and removes duplicates. */
+export type NormalizedEvent = {
+  event: Omit<AgentEvent, "id"> & { id?: string };
+  /** Present when the source identifies the agent well enough to register it. */
+  agent?: DiscoveredAgent;
+  /** Events with the same key are duplicates. Defaults to the event id when the source gave one. */
+  dedupeKey?: string;
+  /** How long `dedupeKey` is remembered; omit when the key is unique forever. */
+  dedupeWindowMs?: number;
+};
+
+export type AdapterResult = { ok: true; items: NormalizedEvent[] } | { ok: false; error: string };
+
+/** Converts one external system's payloads into the common event format. */
+export interface EventAdapter {
+  readonly source: AgentSource;
+  normalize(raw: unknown, now: number): AdapterResult;
+}

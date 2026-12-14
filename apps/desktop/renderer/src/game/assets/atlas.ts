@@ -1,5 +1,5 @@
 import type { Texture } from "pixi.js";
-import type { AgentStatus, Direction, FurnitureType, RoomCategory } from "@agent-office/shared";
+import type { AgentAction, AgentStatus, Direction, FurnitureType, RoomCategory } from "@agent-office/shared";
 
 /**
  * Everything the game engine knows about artwork. The engine only asks for sprites by meaning,
@@ -16,8 +16,13 @@ export interface SpriteAtlas {
   doormat(): Texture;
   /** Texture for a piece of furniture covering `widthTiles` x `heightTiles` tiles. */
   furniture(type: FurnitureType, widthTiles: number, heightTiles: number): Texture;
-  /** Character sprite for a `CHARACTER_IDS` entry; unknown ids must still return a sprite. */
-  character(characterId: string, direction: Direction, shirtColor?: string): Texture;
+  /**
+   * Character sprite for a `CHARACTER_IDS` entry; unknown ids must still return a sprite.
+   * `frame` 0 is standing; 1 and 2 are the two steps of the walk cycle.
+   */
+  character(characterId: string, direction: Direction, shirtColor?: string, frame?: 0 | 1 | 2): Texture;
   status(status: AgentStatus): Texture;
+  /** A small bubble shown above a character's head, or null when the action has none. */
+  actionIcon(action: AgentAction): Texture | null;
   destroy(): void;
 }

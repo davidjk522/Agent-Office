@@ -31,6 +31,8 @@ export const AgentSchema = z.object({
   status: AgentStatusSchema,
   currentTaskId: z.string().min(1).max(128).optional(),
   appearance: AgentAppearanceSchema,
+  /** True for agents registered automatically from observed events rather than by the user. */
+  discovered: z.boolean().optional(),
   createdAt: z.number().int().nonnegative(),
   updatedAt: z.number().int().nonnegative(),
 });

@@ -1,39 +1,38 @@
 import { Container, Graphics, Sprite, Text, TilingSprite } from "pixi.js";
-import { TILE_SIZE, type Agent, type CharacterState, type Office, type Room } from "@agent-office/shared";
+import type { CharacterView } from "@agent-office/core";
+import { TILE_SIZE, type Agent, type Office, type Room } from "@agent-office/shared";
 import type { SpriteAtlas } from "../assets/atlas";
 import { CharacterSprite } from "../entities/CharacterSprite";
-
-export type OfficeSceneData = {
-  office: Office;
-  agents: readonly Agent[];
-  characters: readonly CharacterState[];
-};
 
 const T = TILE_SIZE;
 
 /**
- * The display tree of one office. Layers, bottom to top: floors, walls, depth-sorted entities
- * (furniture and characters), room signs.
+ * The display tree of one office layout. Layers, bottom to top: floors, walls, depth-sorted
+ * entities (furniture and characters), overlay, room signs. Floors, walls and furniture are
+ * built once per layout; characters are added, removed and animated as the team changes.
  */
 export class OfficeScene extends Container {
   readonly characters = new Map<string, CharacterSprite>();
   readonly pixelWidth: number;
   readonly pixelHeight: number;
+  /** Drawn above the entities; cleared and redrawn by the canvas each frame. */
+  readonly overlay = new Graphics();
   private readonly entities = new Container();
 
-  constructor(data: OfficeSceneData, atlas: SpriteAtlas) {
+  constructor(
+    readonly office: Office,
+    private readonly atlas: SpriteAtlas,
+  ) {
     super();
-    const { office } = data;
     this.pixelWidth = office.width * T;
     this.pixelHeight = office.height * T;
 
-    const floors = new Container();
-    const walls = new Container();
+    const background = new Container();
     const signs = new Container();
     this.entities.sortableChildren = true;
-    this.addChild(floors, walls, this.entities, signs);
+    this.addChild(background, this.entities, this.overlay, signs);
 
-    floors.addChild(
+    background.addChild(
       new TilingSprite({ texture: atlas.floor("corridor"), width: this.pixelWidth, height: this.pixelHeight }),
     );
     for (const room of office.rooms) {
@@ -44,8 +43,10 @@ export class OfficeScene extends Container {
         height: (height - 2) * T,
       });
       floor.position.set((x + 1) * T, (y + 1) * T);
-      floors.addChild(floor);
-      this.addWalls(walls, room, atlas);
+      background.addChild(floor);
+    }
+    for (const room of office.rooms) {
+      this.addWalls(background, room);
       signs.addChild(this.createSign(room));
     }
 
@@ -57,22 +58,41 @@ export class OfficeScene extends Container {
       sprite.zIndex = sprite.y - (item.type === "chair" ? 1 : 0);
       this.entities.addChild(sprite);
     }
+  }
 
-    const agentsById = new Map(data.agents.map((agent) => [agent.id, agent]));
-    for (const state of data.characters) {
-      const agent = agentsById.get(state.agentId);
-      if (!agent) continue;
-      const character = new CharacterSprite(agent, state, atlas);
-      this.characters.set(agent.id, character);
-      this.entities.addChild(character);
+  /** Adds, updates and removes character sprites so there is one per agent. */
+  syncAgents(agents: readonly Agent[], selectedId: string | null): void {
+    const ids = new Set(agents.map((agent) => agent.id));
+    for (const [id, sprite] of this.characters) {
+      if (ids.has(id)) continue;
+      this.characters.delete(id);
+      sprite.destroy({ children: true });
+    }
+    for (const agent of agents) {
+      const existing = this.characters.get(agent.id);
+      if (existing) {
+        existing.setAgent(agent);
+        continue;
+      }
+      const sprite = new CharacterSprite(agent, this.atlas);
+      sprite.visible = false;
+      sprite.setSelected(agent.id === selectedId);
+      this.characters.set(agent.id, sprite);
+      this.entities.addChild(sprite);
     }
   }
 
-  update(timeMs: number): void {
-    for (const character of this.characters.values()) character.update(timeMs);
+  applyViews(views: readonly CharacterView[], timeMs: number): void {
+    for (const view of views) {
+      const sprite = this.characters.get(view.agentId);
+      if (!sprite) continue;
+      sprite.visible = true;
+      sprite.applyView(view, timeMs);
+    }
   }
 
-  private addWalls(layer: Container, room: Room, atlas: SpriteAtlas): void {
+  private addWalls(layer: Container, room: Room): void {
+    const { atlas } = this;
     const { x, y, width, height } = room.bounds;
     const place = (texture: ReturnType<SpriteAtlas["wall"]>, tileX: number, tileY: number) => {
       const sprite = new Sprite(texture);

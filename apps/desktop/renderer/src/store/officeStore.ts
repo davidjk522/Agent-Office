@@ -1,91 +1,116 @@
 import { create } from "zustand";
+import type { ActionResult, EngineCommand, EngineState, Issue } from "@agent-office/core";
 import {
-  buildAgent,
-  generateOffice,
-  hasErrors,
-  parseAgentConfig,
-  parseAgentInput,
-  removeAgent as removeAgentFrom,
-  validateAgentRelationships,
-  type Issue,
-} from "@agent-office/core";
-import type { Agent, AgentInput, CharacterState, Office } from "@agent-office/shared";
-import { createBridge } from "../bridge";
+  DEFAULT_SETTINGS,
+  type Agent,
+  type AgentConnection,
+  type AgentEvent,
+  type AgentSession,
+  type Office,
+  type Settings,
+  type Task,
+} from "@agent-office/shared";
+import type { MockCommand, PreloadApi, StateUpdate } from "../../../electron/ipc/channels";
+import { simulation } from "../game/simulation";
 
-export type ActionResult = { ok: true } | { ok: false; errors: string[] };
+declare global {
+  interface Window {
+    agentOffice?: PreloadApi;
+  }
+}
+
+export type { ActionResult };
+
+/** Events kept in the window for the feed; the full history stays in the database. */
+const MAX_FEED_EVENTS = 1000;
+const NO_SHELL = "Agent Office has to run inside its desktop app; this page has no connection to it.";
 
 type OfficeState = {
   hydrated: boolean;
   agents: Agent[];
   office: Office | null;
-  characters: CharacterState[];
-  selectedAgentId: string | null;
-  /** Problems found in the generated layout; empty for a healthy office. */
+  connections: AgentConnection[];
+  sessions: AgentSession[];
+  tasks: Task[];
+  settings: Settings;
   layoutIssues: Issue[];
+  /** Most recent events, oldest first. */
+  events: AgentEvent[];
+  /** When each recent event reached the simulation; used to measure display latency. */
+  appliedAt: Map<string, number>;
+  selectedAgentId: string | null;
+  mockRunning: boolean;
   /** A message for the user about something that went wrong outside their control. */
   notice: string | null;
 
   hydrate(): Promise<void>;
-  /** Replaces the team with an imported configuration. */
-  importConfig(raw: unknown): ActionResult;
-  /** Adds an agent, or updates the one whose id is `originalId`. */
-  saveAgent(input: AgentInput, originalId?: string): ActionResult;
-  removeAgent(agentId: string): ActionResult;
-  /** Lays the whole office out again; only locked rooms keep their place. */
-  regenerateOffice(): ActionResult;
-  setRoomLocked(roomId: string, locked: boolean): void;
+  run(command: EngineCommand): Promise<ActionResult>;
+  mock(command: MockCommand): Promise<void>;
   selectAgent(agentId: string | null): void;
   dismissNotice(): void;
 };
 
-const bridge = createBridge();
-const fail = (issues: readonly Issue[]): ActionResult => ({
-  ok: false,
-  errors: issues.filter((issue) => issue.severity === "error").map((issue) => issue.message),
-});
 const describe = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export const useOfficeStore = create<OfficeState>((set, get) => {
-  const persist = () => {
-    const { agents, office, characters } = get();
-    if (!office) return;
-    bridge.saveState({ agents, office, characters }).catch((error: unknown) => {
-      set({ notice: `Your changes could not be saved: ${describe(error)}` });
+  const applyState = (update: StateUpdate | EngineState) => {
+    const office = "office" in update && update.office !== undefined ? update.office : get().office;
+    const { selectedAgentId } = get();
+    simulation.sync(office, update.agents);
+    set({
+      agents: update.agents,
+      office,
+      connections: update.connections,
+      sessions: update.sessions,
+      tasks: update.tasks,
+      settings: update.settings,
+      layoutIssues: update.layoutIssues,
+      selectedAgentId: update.agents.some((agent) => agent.id === selectedAgentId) ? selectedAgentId : null,
     });
   };
 
-  const commit = (agents: Agent[], mode: "incremental" | "fresh"): ActionResult => {
-    const issues = validateAgentRelationships(agents);
-    if (hasErrors(issues)) return fail(issues);
-
-    const previous = get().office ?? undefined;
-    const result = generateOffice(agents, { mode, ...(previous ? { previous } : {}) });
-    const { selectedAgentId } = get();
-    set({
-      agents,
-      office: result.office,
-      characters: result.characters,
-      layoutIssues: result.issues,
-      selectedAgentId: agents.some((agent) => agent.id === selectedAgentId) ? selectedAgentId : null,
-    });
-    persist();
-    return { ok: true };
+  const applyEvents = (incoming: AgentEvent[]) => {
+    const now = Date.now();
+    const appliedAt = get().appliedAt;
+    for (const event of incoming) {
+      simulation.handleEvent(event);
+      appliedAt.set(event.id, now);
+    }
+    if (appliedAt.size > MAX_FEED_EVENTS) {
+      for (const id of [...appliedAt.keys()].slice(0, appliedAt.size - MAX_FEED_EVENTS)) appliedAt.delete(id);
+    }
+    set({ events: [...get().events, ...incoming].slice(-MAX_FEED_EVENTS) });
   };
 
   return {
     hydrated: false,
     agents: [],
     office: null,
-    characters: [],
-    selectedAgentId: null,
+    connections: [],
+    sessions: [],
+    tasks: [],
+    settings: DEFAULT_SETTINGS,
     layoutIssues: [],
+    events: [],
+    appliedAt: new Map(),
+    selectedAgentId: null,
+    mockRunning: false,
     notice: null,
 
     async hydrate() {
       if (get().hydrated) return;
+      const api = window.agentOffice;
+      if (!api) {
+        set({ hydrated: true, notice: NO_SHELL });
+        return;
+      }
       try {
-        const snapshot = await bridge.loadState();
-        if (snapshot) set({ agents: snapshot.agents, office: snapshot.office, characters: snapshot.characters });
+        api.onState(applyState);
+        api.onEvents(applyEvents);
+        api.onNotice((notice) => set({ notice }));
+        const initial = await api.init();
+        applyState(initial.state);
+        set({ events: initial.recentEvents, mockRunning: initial.mock.running, notice: initial.notice });
       } catch (error) {
         set({ notice: describe(error) });
       } finally {
@@ -93,47 +118,19 @@ export const useOfficeStore = create<OfficeState>((set, get) => {
       }
     },
 
-    importConfig(raw) {
-      const parsed = parseAgentConfig(raw, { now: Date.now(), existing: get().agents });
-      return parsed.ok ? commit(parsed.value, "incremental") : fail(parsed.issues);
-    },
-
-    saveAgent(input, originalId) {
-      const parsed = parseAgentInput(input);
-      if (!parsed.ok) return fail(parsed.issues);
-
-      const { agents } = get();
-      const existing = originalId === undefined ? undefined : agents.find((agent) => agent.id === originalId);
-      if (originalId !== undefined && !existing) return { ok: false, errors: ["That agent no longer exists."] };
-      // Ids are the stable identity of an agent, so an edit never changes them.
-      if (existing && parsed.value.id !== existing.id) return { ok: false, errors: ["An agent's id cannot be changed."] };
-      if (!existing && agents.some((agent) => agent.id === parsed.value.id)) {
-        return { ok: false, errors: [`Agent id "${parsed.value.id}" is already in use.`] };
+    async run(command) {
+      const api = window.agentOffice;
+      if (!api) return { ok: false, errors: [NO_SHELL] };
+      try {
+        return await api.command(command);
+      } catch (error) {
+        return { ok: false, errors: [describe(error)] };
       }
-
-      const agent = buildAgent(parsed.value, Date.now(), existing);
-      const next = existing ? agents.map((item) => (item.id === existing.id ? agent : item)) : [...agents, agent];
-      return commit(next, "incremental");
     },
 
-    removeAgent(agentId) {
-      return commit(removeAgentFrom(get().agents, agentId, Date.now()), "incremental");
-    },
-
-    regenerateOffice() {
-      return commit(get().agents, "fresh");
-    },
-
-    setRoomLocked(roomId, locked) {
-      const { office } = get();
-      if (!office) return;
-      set({
-        office: {
-          ...office,
-          rooms: office.rooms.map((room) => (room.id === roomId ? { ...room, locked } : room)),
-        },
-      });
-      persist();
+    async mock(command) {
+      const status = await window.agentOffice?.mock(command);
+      if (status) set({ mockRunning: status.running });
     },
 
     selectAgent(agentId) {

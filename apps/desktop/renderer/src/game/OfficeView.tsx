@@ -1,12 +1,19 @@
 import { useEffect, useRef } from "react";
+import type { CharacterView } from "@agent-office/core";
 import { useOfficeStore } from "../store/officeStore";
 import { createPlaceholderAtlas } from "./assets/placeholderAtlas";
 import { OfficeCanvas, type OfficeCanvasStats } from "./OfficeCanvas";
+import { simulation } from "./simulation";
 
 declare global {
   interface Window {
-    /** Read-only view of what the game canvas is showing; used by end-to-end tests. */
-    __agentOfficeDebug?: { stats(): OfficeCanvasStats | null };
+    /** Read-only view of what the game is showing; used by end-to-end tests. */
+    __agentOfficeDebug?: {
+      stats(): OfficeCanvasStats | null;
+      character(agentId: string): CharacterView | null;
+      /** When the event with this id reached the simulation (epoch ms), if it has. */
+      appliedAt(eventId: string): number | null;
+    };
   }
 }
 
@@ -26,6 +33,10 @@ export function OfficeView({ rightInset }: { rightInset: number }) {
     void OfficeCanvas.create(host, {
       atlas: createPlaceholderAtlas(),
       onSelectAgent: (agentId) => useOfficeStore.getState().selectAgent(agentId),
+      frame: (deltaMs) => {
+        simulation.update(deltaMs);
+        return simulation.views();
+      },
     }).then((canvas) => {
       if (disposed) {
         canvas.destroy();
@@ -34,18 +45,19 @@ export function OfficeView({ rightInset }: { rightInset: number }) {
       canvasRef.current = canvas;
       canvas.setRightInset(insetRef.current);
 
-      let shown: { office: unknown; agents: unknown; characters: unknown } | null = null;
       const sync = () => {
-        const { office, agents, characters, selectedAgentId } = useOfficeStore.getState();
-        if (!shown || shown.office !== office || shown.agents !== agents || shown.characters !== characters) {
-          shown = { office, agents, characters };
-          canvas.setScene(office && agents.length > 0 ? { office, agents, characters } : null);
-        }
+        const { office, agents, selectedAgentId } = useOfficeStore.getState();
+        canvas.setOffice(office);
+        canvas.setAgents(agents);
         canvas.setSelected(selectedAgentId);
       };
       sync();
       unsubscribe = useOfficeStore.subscribe(sync);
-      window.__agentOfficeDebug = { stats: () => canvas.getStats() };
+      window.__agentOfficeDebug = {
+        stats: () => canvas.getStats(),
+        character: (agentId) => simulation.view(agentId) ?? null,
+        appliedAt: (eventId) => useOfficeStore.getState().appliedAt.get(eventId) ?? null,
+      };
     });
 
     return () => {

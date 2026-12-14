@@ -420,3 +420,68 @@ button.link {
   background: #40222a;
   color: var(--danger);
 }
+
+.filters {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.filters input {
+  grid-column: 1 / -1;
+}
+
+.event-list,
+.plain-list {
+  display: grid;
+  gap: 3px;
+}
+
+.event {
+  display: grid;
+  grid-template-columns: 58px 1fr;
+  column-gap: 8px;
+  align-items: baseline;
+  padding: 3px 6px;
+  border-left: 3px solid var(--line);
+  background: #272334;
+  font-size: 12px;
+}
+
+.event time {
+  color: var(--muted);
+}
+
+.event .event-text {
+  grid-column: 2;
+  overflow-wrap: anywhere;
+}
+
+.event-tool-failed,
+.event-task-failed {
+  border-left-color: #e5534b;
+}
+
+.event-task-completed,
+.event-turn-completed {
+  border-left-color: #4a9df0;
+}
+
+.event-agent-message-sent,
+.event-agent-spawned {
+  border-left-color: var(--accent);
+}
+
+.tag {
+  margin-left: 6px;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 10px;
+  text-transform: uppercase;
+}
+
+.plain-list li {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}

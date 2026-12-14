@@ -6,7 +6,7 @@ type Props = {
   agents: readonly Agent[];
   /** The agent being edited; omit to add a new one. */
   agent?: Agent;
-  onSubmit(input: AgentInput): ActionResult;
+  onSubmit(input: AgentInput): Promise<ActionResult>;
   onCancel(): void;
 };
 
@@ -25,9 +25,9 @@ export function AgentForm({ agents, agent, onSubmit, onCancel }: Props) {
   const [tools, setTools] = useState(agent?.tools.join(", ") ?? "");
   const [errors, setErrors] = useState<string[]>([]);
 
-  const submit = (event: FormEvent) => {
+  const submit = async (event: FormEvent) => {
     event.preventDefault();
-    const result = onSubmit({
+    const result = await onSubmit({
       id,
       name,
       role,
@@ -40,7 +40,7 @@ export function AgentForm({ agents, agent, onSubmit, onCancel }: Props) {
   };
 
   return (
-    <form className="agent-form stack" onSubmit={submit} data-testid="agent-form">
+    <form className="agent-form stack" onSubmit={(event) => void submit(event)} data-testid="agent-form">
       <label>
         Id
         <input value={id} disabled={agent !== undefined} placeholder="coder-2" onChange={(event) => setId(event.target.value)} />

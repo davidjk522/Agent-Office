@@ -1,29 +1,35 @@
 import "pixi.js/unsafe-eval";
 import { Application, Container, type FederatedPointerEvent } from "pixi.js";
+import type { CharacterView } from "@agent-office/core";
+import type { Agent, Office } from "@agent-office/shared";
 import type { SpriteAtlas } from "./assets/atlas";
-import { OfficeScene, type OfficeSceneData } from "./scenes/OfficeScene";
+import { OfficeScene } from "./scenes/OfficeScene";
 
 export type OfficeCanvasOptions = {
   atlas: SpriteAtlas;
   /** Called when the user clicks a character, or the floor (null). */
   onSelectAgent(agentId: string | null): void;
+  /** Advances the simulation by `deltaMs` and returns where every character is now. */
+  frame(deltaMs: number): readonly CharacterView[];
 };
 
-export type OfficeCanvasStats = { rooms: number; furniture: number; characters: number; zoom: number };
+export type OfficeCanvasStats = { rooms: number; furniture: number; characters: number; zoom: number; fps: number };
 
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 6;
 const DRAG_THRESHOLD = 4;
+const MAX_FRAME_MS = 100;
 
 /**
  * The PixiJS game view: owns the renderer, the camera (pan and zoom) and the current scene.
- * It is driven only through `setScene` / `setSelected`; nothing outside touches Pixi objects.
+ * It is driven only through its setters and the `frame` callback; nothing outside touches
+ * Pixi objects.
  */
 export class OfficeCanvas {
   private readonly app = new Application();
   private readonly world = new Container();
   private scene: OfficeScene | null = null;
-  private stats: OfficeCanvasStats = { rooms: 0, furniture: 0, characters: 0, zoom: 1 };
+  private agents: readonly Agent[] = [];
   private selectedId: string | null = null;
   private rightInset = 0;
   private sceneSize = "";
@@ -48,31 +54,32 @@ export class OfficeCanvas {
     return canvas;
   }
 
-  setScene(data: OfficeSceneData | null): void {
+  /** Shows a layout. The static scene is rebuilt; characters carry over. */
+  setOffice(office: Office | null): void {
+    if (office === (this.scene?.office ?? null)) return;
     this.scene?.destroy({ children: true });
     this.scene = null;
-    this.stats = { ...this.stats, rooms: 0, furniture: 0, characters: 0 };
-    if (!data) {
+    if (!office || office.rooms.length === 0) {
       this.sceneSize = "";
       return;
     }
 
-    this.scene = new OfficeScene(data, this.options.atlas);
+    this.scene = new OfficeScene(office, this.options.atlas);
     this.world.addChild(this.scene);
-    this.stats = {
-      ...this.stats,
-      rooms: data.office.rooms.length,
-      furniture: data.office.furniture.length,
-      characters: this.scene.characters.size,
-    };
-    this.scene.characters.get(this.selectedId ?? "")?.setSelected(true);
+    this.scene.syncAgents(this.agents, this.selectedId);
 
     // Keep the user's camera unless the office itself changed size.
-    const size = `${data.office.width}x${data.office.height}`;
+    const size = `${office.width}x${office.height}`;
     if (size !== this.sceneSize) {
       this.sceneSize = size;
       this.fit();
     }
+  }
+
+  setAgents(agents: readonly Agent[]): void {
+    if (agents === this.agents) return;
+    this.agents = agents;
+    this.scene?.syncAgents(agents, this.selectedId);
   }
 
   setSelected(agentId: string | null): void {
@@ -101,7 +108,6 @@ export class OfficeCanvas {
       Math.round((viewWidth - this.scene.pixelWidth * zoom) / 2),
       Math.round((viewHeight - this.scene.pixelHeight * zoom) / 2),
     );
-    this.stats.zoom = zoom;
   }
 
   zoomBy(factor: number): void {
@@ -110,7 +116,13 @@ export class OfficeCanvas {
   }
 
   getStats(): OfficeCanvasStats {
-    return { ...this.stats };
+    return {
+      rooms: this.scene?.office.rooms.length ?? 0,
+      furniture: this.scene?.office.furniture.length ?? 0,
+      characters: this.scene?.characters.size ?? 0,
+      zoom: this.world.scale.x,
+      fps: Math.round(this.app.ticker.FPS),
+    };
   }
 
   destroy(): void {
@@ -127,7 +139,6 @@ export class OfficeCanvas {
     const worldY = (screenY - this.world.y) / current;
     this.world.scale.set(next);
     this.world.position.set(Math.round(screenX - worldX * next), Math.round(screenY - worldY * next));
-    this.stats.zoom = next;
   }
 
   private attach(): void {
@@ -143,7 +154,11 @@ export class OfficeCanvas {
       this.options.onSelectAgent(target ? String((target as Container & { agentId: string }).agentId) : null);
     });
 
-    const tick = () => this.scene?.update(performance.now());
+    const tick = () => {
+      // The simulation keeps running without a scene, so characters are in place when one appears.
+      const views = this.options.frame(Math.min(app.ticker.deltaMS, MAX_FRAME_MS));
+      this.scene?.applyViews(views, performance.now());
+    };
     app.ticker.add(tick);
     this.disposers.push(() => app.ticker.remove(tick));
 
