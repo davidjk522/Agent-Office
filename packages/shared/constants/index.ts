@@ -1,0 +1,120 @@
+export const TILE_SIZE = 16;
+/** Minimum walkable gap, in tiles, kept between any two rooms. */
+export const CORRIDOR_WIDTH = 2;
+/** Walkable border, in tiles, kept around the whole office. */
+export const OFFICE_MARGIN = 2;
+
+export const MAX_AGENTS = 200;
+export const MAX_CONFIG_BYTES = 1_000_000;
+
+export const AGENT_SOURCES = ["claude-code", "copilot", "custom"] as const;
+
+export const AGENT_STATUSES = [
+  "idle",
+  "working",
+  "waiting",
+  "error",
+  "completed",
+  "offline",
+  "unknown",
+] as const;
+
+export const AGENT_ACTIONS = [
+  "sitting",
+  "typing",
+  "reading",
+  "searching",
+  "running_command",
+  "walking",
+  "talking",
+  "celebrating",
+  "debugging",
+] as const;
+
+export const AGENT_EVENT_TYPES = [
+  "session.started",
+  "session.ended",
+  "task.started",
+  "task.completed",
+  "task.failed",
+  "tool.started",
+  "tool.completed",
+  "tool.failed",
+  "file.read",
+  "file.edited",
+  "terminal.executed",
+  "agent.spawned",
+  "agent.stopped",
+  "agent.message.sent",
+  "agent.message.received",
+  "notification.received",
+  "agent.waiting",
+  "agent.status.changed",
+] as const;
+
+export const EVENT_CONFIDENCES = ["observed", "inferred"] as const;
+
+export const CONNECTION_TYPES = ["delegates", "communicates", "reports_to", "collaborates"] as const;
+
+export const SESSION_STATUSES = ["active", "ended", "unknown"] as const;
+
+/** Order matters: it is the deterministic order rooms are generated and placed in. */
+export const ROOM_CATEGORIES = [
+  "management",
+  "research",
+  "development",
+  "review",
+  "testing",
+  "general",
+  "meeting",
+] as const;
+
+export const DIRECTIONS = ["up", "down", "left", "right"] as const;
+
+export const FURNITURE_TYPES = [
+  "desk",
+  "chair",
+  "table",
+  "plant",
+  "bookshelf",
+  "server-rack",
+  "whiteboard",
+  "cabinet",
+  "water-cooler",
+] as const;
+
+/** Character sprite variants. A sprite atlas must provide a sprite for each id. */
+export const CHARACTER_IDS = [
+  "char-01",
+  "char-02",
+  "char-03",
+  "char-04",
+  "char-05",
+  "char-06",
+  "char-07",
+  "char-08",
+] as const;
+
+export const ROOM_NAMES: Record<(typeof ROOM_CATEGORIES)[number], string> = {
+  management: "Manager Office",
+  research: "Research Room",
+  development: "Development Room",
+  review: "Review Room",
+  testing: "QA Room",
+  general: "General Office",
+  meeting: "Meeting Room",
+};
+
+/**
+ * Rule-based role classification. A keyword matches when a word in the text starts with it.
+ * Categories are checked in this order, so "Test Manager" is management.
+ */
+export const ROLE_KEYWORDS: ReadonlyArray<
+  readonly [Exclude<(typeof ROOM_CATEGORIES)[number], "meeting" | "general">, readonly string[]]
+> = [
+  ["management", ["manager", "manage", "orchestrat", "coordinat", "lead", "planner", "supervisor"]],
+  ["research", ["research", "search", "analyst"]],
+  ["development", ["develop", "coder", "coding", "programmer", "engineer"]],
+  ["testing", ["tester", "qa", "test"]],
+  ["review", ["reviewer", "review", "auditor"]],
+];

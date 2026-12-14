@@ -1,0 +1,422 @@
+:root {
+  --ink: #2c2630;
+  --panel: #2f2a3d;
+  --panel-raised: #3d3650;
+  --line: #554d6b;
+  --text: #fff8e7;
+  --muted: #b9b2c7;
+  --accent: #ffe066;
+  --danger: #ff8f85;
+  --font: Consolas, "Cascadia Mono", "Courier New", monospace;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  overflow: hidden;
+  background: #23202e;
+  color: var(--text);
+  font: 13px/1.45 var(--font);
+}
+
+h1,
+h2,
+p,
+ul,
+dl,
+dd {
+  margin: 0;
+  padding: 0;
+}
+
+h1 {
+  font-size: 15px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+
+h2 {
+  font-size: 13px;
+  color: var(--accent);
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+
+ul {
+  list-style: none;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  padding: 5px 10px;
+  border: 2px solid var(--ink);
+  background: var(--panel-raised);
+  box-shadow: inset 0 -2px 0 rgb(0 0 0 / 25%);
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  background: #4b4363;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+button.primary {
+  background: #4f8a5b;
+}
+
+button.primary:hover:not(:disabled) {
+  background: #5fa06d;
+}
+
+input,
+select,
+textarea {
+  width: 100%;
+  padding: 5px 7px;
+  border: 2px solid var(--ink);
+  background: #23202e;
+}
+
+textarea {
+  resize: vertical;
+}
+
+.app {
+  position: relative;
+  height: 100%;
+}
+
+.office-canvas {
+  position: absolute;
+  inset: 0;
+}
+
+.office-canvas canvas {
+  display: block;
+  image-rendering: pixelated;
+}
+
+.hud {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  padding: 8px 12px;
+  border: 2px solid var(--ink);
+  background: var(--panel);
+  box-shadow: 0 3px 0 rgb(0 0 0 / 30%);
+  color: var(--muted);
+}
+
+.hud h1 {
+  color: var(--text);
+}
+
+.camera-controls {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  display: flex;
+  gap: 4px;
+}
+
+.camera-controls button {
+  min-width: 34px;
+}
+
+.empty-state {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.card {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  max-width: 380px;
+  padding: 20px;
+  border: 2px solid var(--ink);
+  background: var(--panel);
+  box-shadow: 0 4px 0 rgb(0 0 0 / 30%);
+  pointer-events: auto;
+}
+
+.panel-toggle {
+  position: absolute;
+  top: 12px;
+  width: 22px;
+  padding: 10px 0;
+  border-right: 0;
+  background: var(--panel);
+}
+
+.side-panel {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 2px solid var(--ink);
+  background: var(--panel);
+}
+
+.tabs {
+  display: flex;
+  border-bottom: 2px solid var(--ink);
+}
+
+.tabs button {
+  flex: 1;
+  padding: 9px 4px;
+  border: 0;
+  border-right: 2px solid var(--ink);
+  background: #272334;
+  box-shadow: none;
+  color: var(--muted);
+}
+
+.tabs button:last-child {
+  border-right: 0;
+}
+
+.tabs button.active {
+  background: var(--panel);
+  color: var(--accent);
+}
+
+.panel-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px;
+}
+
+.stack {
+  display: grid;
+  gap: 10px;
+}
+
+.panel-body > .stack {
+  gap: 20px;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.row.spread {
+  justify-content: space-between;
+}
+
+.hint,
+.muted {
+  color: var(--muted);
+}
+
+.hint {
+  font-size: 12px;
+}
+
+.errors {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 2px solid #7a2f2a;
+  background: #40222a;
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
+.agent-list,
+.room-list {
+  display: grid;
+  gap: 6px;
+}
+
+.agent {
+  display: flex;
+  gap: 4px;
+  align-items: stretch;
+}
+
+.agent-main {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  text-align: left;
+}
+
+.agent-main span {
+  color: var(--muted);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent.selected .agent-main {
+  border-color: var(--accent);
+}
+
+.agent-form {
+  padding: 10px;
+  border: 2px solid var(--line);
+  background: #272334;
+}
+
+.agent-form label {
+  display: grid;
+  gap: 3px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.room-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 2px solid var(--ink);
+  background: var(--panel-raised);
+}
+
+.room-list li > div {
+  display: grid;
+}
+
+.room-list .muted {
+  font-size: 12px;
+}
+
+.check {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.check input {
+  width: auto;
+  accent-color: var(--accent);
+}
+
+.fields {
+  display: grid;
+  gap: 8px;
+}
+
+.field {
+  display: grid;
+  grid-template-columns: 112px 1fr;
+  gap: 8px;
+}
+
+.field dt {
+  color: var(--muted);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.chip {
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  background: #272334;
+}
+
+button.link {
+  padding: 0 6px;
+  border-width: 1px;
+  border-color: var(--line);
+  box-shadow: none;
+  color: var(--accent);
+}
+
+.status::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  background: #b9b2c7;
+}
+
+.status-idle::before {
+  background: #9aa5b1;
+}
+
+.status-working::before {
+  background: #4fc36b;
+}
+
+.status-waiting::before {
+  background: #f2c14e;
+}
+
+.status-error::before {
+  background: #e5534b;
+}
+
+.status-completed::before {
+  background: #4a9df0;
+}
+
+.status-offline::before {
+  background: #5a5f6a;
+}
+
+.notice {
+  position: absolute;
+  left: 12px;
+  bottom: 56px;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  max-width: 520px;
+  padding: 8px 12px;
+  border: 2px solid #7a2f2a;
+  background: #40222a;
+  color: var(--danger);
+}

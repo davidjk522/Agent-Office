@@ -1,0 +1,19 @@
+{
+  "name": "@agent-office/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "productName": "Agent Office",
+  "description": "Agent Office desktop application",
+  "main": "dist/electron/main.cjs",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "vite build && node scripts/build-electron.mjs",
+    "start": "electron ."
+  },
+  "dependencies": {
+    "pixi.js": "^8.23.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zustand": "^5.1.0"
+  }
+}

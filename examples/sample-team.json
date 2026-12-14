@@ -1,0 +1,43 @@
+{
+  "agents": [
+    {
+      "id": "orchestrator",
+      "name": "Orchestrator",
+      "role": "Manager",
+      "responsibilities": ["Task planning", "Delegation"],
+      "tools": []
+    },
+    {
+      "id": "researcher",
+      "name": "Research Agent",
+      "role": "Researcher",
+      "parentAgentId": "orchestrator",
+      "responsibilities": ["Web search", "Documentation"],
+      "tools": ["WebSearch", "Read"]
+    },
+    {
+      "id": "coder",
+      "name": "Coding Agent",
+      "role": "Developer",
+      "parentAgentId": "orchestrator",
+      "responsibilities": ["Implementation", "Refactoring"],
+      "tools": ["Read", "Edit", "Bash"]
+    },
+    {
+      "id": "reviewer",
+      "name": "Review Agent",
+      "role": "Reviewer",
+      "parentAgentId": "orchestrator",
+      "responsibilities": ["Code review"],
+      "tools": ["Read"]
+    },
+    {
+      "id": "tester",
+      "name": "Testing Agent",
+      "role": "Tester",
+      "parentAgentId": "orchestrator",
+      "responsibilities": ["Unit testing"],
+      "tools": ["Bash"]
+    }
+  ]
+}
