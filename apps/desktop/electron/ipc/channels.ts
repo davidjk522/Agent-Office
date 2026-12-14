@@ -1,4 +1,5 @@
 import type { ActionResult, EngineCommand, EngineState, MockTrigger } from "@agent-office/core";
+import type { HookStatus } from "@agent-office/adapters/claude-code/installer";
 import type { AgentEvent, EventQuery, Office } from "@agent-office/shared";
 
 export const CHANNELS = {
@@ -6,6 +7,7 @@ export const CHANNELS = {
   command: "office:command",
   queryEvents: "office:query-events",
   mock: "office:mock",
+  claude: "office:claude",
   state: "office:state",
   events: "office:events",
   notice: "office:notice",
@@ -20,11 +22,23 @@ export type MockCommand =
   | { action: "stop" }
   | { action: "trigger"; trigger: MockTrigger; agentId: string };
 
+export type ServerStatus = {
+  running: boolean;
+  port: number | null;
+  error: string | null;
+  /** File that tells hook scripts and extensions how to reach the server. */
+  connectionFile: string;
+};
+
+export type ClaudeStatus = HookStatus & { message?: string };
+export type IntegrationCommand = { action: "status" | "install" | "uninstall" };
+
 export type InitialState = {
   state: EngineState;
   /** The latest stored events, oldest first. */
   recentEvents: AgentEvent[];
   mock: MockStatus;
+  server: ServerStatus;
   notice: string | null;
 };
 
@@ -34,6 +48,7 @@ export type PreloadApi = {
   command(command: EngineCommand): Promise<ActionResult>;
   queryEvents(query: EventQuery): Promise<AgentEvent[]>;
   mock(command: MockCommand): Promise<MockStatus>;
+  claude(command: IntegrationCommand): Promise<ClaudeStatus>;
   onState(listener: (update: StateUpdate) => void): () => void;
   onEvents(listener: (events: AgentEvent[]) => void): () => void;
   onNotice(listener: (message: string) => void): () => void;

@@ -7,7 +7,8 @@ import {
   type MockTrigger,
 } from "@agent-office/core";
 import type { AgentEvent, EventAdapter, Office } from "@agent-office/shared";
-import type { InitialState, MockCommand, MockStatus, StateUpdate } from "./ipc/channels";
+import type { ServerBackend } from "@agent-office/local-event-server";
+import type { InitialState, MockCommand, MockStatus, ServerStatus, StateUpdate } from "./ipc/channels";
 
 export type HostListener = {
   state(update: StateUpdate): void;
@@ -60,7 +61,7 @@ export class OfficeHost {
   }
 
   /** Everything a window needs when it opens. Also starts pushing updates to `listener`. */
-  connect(listener: HostListener): InitialState {
+  connect(listener: HostListener, server: ServerStatus): InitialState {
     this.listener = listener;
     const state = this.engine.getState();
     this.sentOffice = state.office;
@@ -68,7 +69,24 @@ export class OfficeHost {
       state,
       recentEvents: this.engine.queryEvents({ order: "desc", limit: RECENT_EVENTS }).reverse(),
       mock: this.mockStatus(),
+      server,
       notice: this.notice,
+    };
+  }
+
+  /** The engine as the local event server sees it. */
+  backend(): ServerBackend {
+    const { engine, gateway } = this;
+    return {
+      ingest: (source, body) => gateway.ingest(source, body),
+      listAgents: () => engine.getState().agents,
+      registerAgent: (input) => engine.registerAgent(input),
+      removeAgent: (agentId) =>
+        engine.getState().agents.some((agent) => agent.id === agentId) &&
+        engine.execute({ type: "removeAgent", agentId }).ok,
+      getOffice: () => engine.getState().office,
+      eventsSince: (since, limit) => engine.queryEvents({ since, limit, order: "asc" }),
+      onEvent: (listener) => engine.onEvent(listener),
     };
   }
 

@@ -1,8 +1,10 @@
 import path from "node:path";
 import { app, BrowserWindow, ipcMain, shell, type IpcMainInvokeEvent } from "electron";
+import { createClaudeCodeAdapter } from "@agent-office/adapters/claude-code";
 import { createCustomAdapter } from "@agent-office/adapters/custom";
 import { MemoryStorage, type EngineStorage } from "@agent-office/core";
 import { OfficeStore } from "@agent-office/storage";
+import { Integrations } from "./integrations";
 import { CHANNELS } from "./ipc/channels";
 import { OfficeHost } from "./officeHost";
 
@@ -18,6 +20,7 @@ const PRUNE_INTERVAL_MS = 30 * 60_000;
 let mainWindow: BrowserWindow | null = null;
 let store: OfficeStore | null = null;
 let host: OfficeHost | null = null;
+const integrations = new Integrations();
 const timers: Array<ReturnType<typeof setInterval>> = [];
 
 function openStorage(): { storage: EngineStorage; notice: string | null } {
@@ -46,15 +49,22 @@ function registerIpc(officeHost: OfficeHost): void {
 
   ipcMain.handle(CHANNELS.init, (event) => {
     if (!trusted(event)) throw new Error("Untrusted sender.");
-    return officeHost.connect({
-      state: (update) => send(CHANNELS.state, update),
-      events: (events) => send(CHANNELS.events, events),
-      notice: (message) => send(CHANNELS.notice, message),
-    });
+    return officeHost.connect(
+      {
+        state: (update) => send(CHANNELS.state, update),
+        events: (events) => send(CHANNELS.events, events),
+        notice: (message) => send(CHANNELS.notice, message),
+      },
+      integrations.serverStatus(),
+    );
   });
   handle(CHANNELS.command, { ok: false, errors: ["Untrusted sender."] }, (payload) => officeHost.engine.execute(payload));
   handle(CHANNELS.queryEvents, [], (payload) => officeHost.engine.queryEvents(payload));
   handle(CHANNELS.mock, { running: false }, (payload) => officeHost.mockControl(payload));
+  ipcMain.handle(CHANNELS.claude, (event, payload: unknown) => {
+    if (!trusted(event)) throw new Error("Untrusted sender.");
+    return integrations.claude(payload);
+  });
 }
 
 function createWindow(): void {
@@ -99,9 +109,9 @@ if (!app.requestSingleInstanceLock()) {
     mainWindow.focus();
   });
 
-  void app.whenReady().then(() => {
+  void app.whenReady().then(async () => {
     const { storage, notice } = openStorage();
-    const officeHost = new OfficeHost(storage, [createCustomAdapter()], notice);
+    const officeHost = new OfficeHost(storage, [createCustomAdapter(), createClaudeCodeAdapter()], notice);
     host = officeHost;
     officeHost.engine.pruneEvents();
     timers.push(
@@ -110,6 +120,8 @@ if (!app.requestSingleInstanceLock()) {
       setInterval(() => officeHost.engine.pruneEvents(), PRUNE_INTERVAL_MS),
     );
 
+    // A failed server start is reported in the window; the office itself still works.
+    await integrations.start(officeHost.backend());
     registerIpc(officeHost);
     createWindow();
     app.on("activate", () => {
@@ -123,6 +135,7 @@ if (!app.requestSingleInstanceLock()) {
 
   app.on("will-quit", () => {
     for (const timer of timers.splice(0)) clearInterval(timer);
+    void integrations.stop();
     host?.dispose();
     host = null;
     store?.close();

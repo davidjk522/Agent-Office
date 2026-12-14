@@ -3,7 +3,7 @@ import type { OfficeEngine } from "../engine";
 import { Deduplicator } from "./deduplicator";
 
 export type IngestResult =
-  | { ok: true; accepted: number; duplicates: number }
+  | { ok: true; accepted: number; duplicates: number; eventIds: string[] }
   | { ok: false; error: string };
 
 /**
@@ -33,7 +33,7 @@ export class EventGateway {
       const result = adapter.normalize(raw, now);
       if (!result.ok) return result;
 
-      let accepted = 0;
+      const eventIds: string[] = [];
       let duplicates = 0;
       for (const item of result.items) {
         const key = item.dedupeKey ?? (item.event.id !== undefined ? `id:${item.event.id}` : undefined);
@@ -41,10 +41,11 @@ export class EventGateway {
           duplicates++;
           continue;
         }
-        this.engine.ingest({ ...item.event, id: item.event.id ?? this.newId() }, item.agent);
-        accepted++;
+        const id = item.event.id ?? this.newId();
+        this.engine.ingest({ ...item.event, id }, item.agents);
+        eventIds.push(id);
       }
-      return { ok: true, accepted, duplicates };
+      return { ok: true, accepted: eventIds.length, duplicates, eventIds };
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }

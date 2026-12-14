@@ -481,6 +481,19 @@ button.link {
   text-transform: uppercase;
 }
 
+.inline-field {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.inline-field input {
+  width: 76px;
+}
+
 .plain-list li {
   font-size: 12px;
   overflow-wrap: anywhere;

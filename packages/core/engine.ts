@@ -195,13 +195,13 @@ export class OfficeEngine {
     return this.saveAgent(input, undefined);
   }
 
-  /** Applies one normalized event. `hint` describes the agent when the source identified it. */
-  ingest(incoming: AgentEvent, hint?: DiscoveredAgent): void {
+  /** Applies one normalized event. `hints` describe agents the source identified, parents first. */
+  ingest(incoming: AgentEvent, hints: readonly DiscoveredAgent[] = []): void {
     const { agentId } = incoming;
+    for (const hint of hints) this.ensureAgent(hint);
     if (agentId !== undefined) {
       const known = this.agents.some((agent) => agent.id === agentId);
-      if (hint) this.ensureAgent(hint);
-      else if (!known) {
+      if (!known) {
         this.ensureAgent({
           id: agentId,
           name: text(incoming.payload.agentName)?.slice(0, 80) ?? agentId,

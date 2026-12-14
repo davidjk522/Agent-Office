@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
@@ -15,7 +16,17 @@ async function launch(): Promise<Page> {
   for (const [key, value] of Object.entries(process.env)) {
     if (value !== undefined && key !== "ELECTRON_RUN_AS_NODE" && key !== "VITE_DEV_SERVER_URL") env[key] = value;
   }
-  app = await electron.launch({ args: [APP_DIR], env: { ...env, AGENT_OFFICE_USER_DATA: userData } });
+  app = await electron.launch({
+    args: [APP_DIR],
+    env: {
+      ...env,
+      AGENT_OFFICE_USER_DATA: userData,
+      // Keep the test away from the real ~/.agent-office and ~/.claude, and off the default port.
+      AGENT_OFFICE_HOME: path.join(userData, "home"),
+      AGENT_OFFICE_CLAUDE_SETTINGS: path.join(userData, "claude", "settings.json"),
+      AGENT_OFFICE_PORT: "0",
+    },
+  });
   const page = await app.firstWindow();
   page.on("pageerror", (error) => problems.push(error.message));
   page.on("console", (message) => {
@@ -128,6 +139,91 @@ test("characters react to simulated events and the feed records them", async () 
   };
   await expect.poll(busy, { timeout: 30_000 }).toBeGreaterThanOrEqual(3);
   await page.getByRole("button", { name: "Stop mock activity" }).click();
+  expect(problems).toEqual([]);
+});
+
+test("Claude Code hooks drive the office through the installed hook script", async ({}, testInfo) => {
+  const settingsPath = path.join(userData, "claude", "settings.json");
+  const userHooks = { hooks: { Stop: [{ hooks: [{ type: "command", command: "echo done" }] }] } };
+  mkdirSync(path.dirname(settingsPath), { recursive: true });
+  writeFileSync(settingsPath, JSON.stringify(userHooks));
+  const readSettings = () =>
+    JSON.parse(readFileSync(settingsPath, "utf8")) as { hooks: Record<string, Array<{ hooks: Array<{ command: string }> }>> };
+
+  const page = await launch();
+  await page.getByRole("tab", { name: "Setup" }).click();
+  await expect(page.getByTestId("server-status")).toContainText("Listening on 127.0.0.1:");
+  await expect(page.getByTestId("claude-status")).toHaveText("Hooks are not installed.");
+  await page.getByRole("button", { name: "Install hooks" }).click();
+  await expect(page.getByTestId("claude-status")).toContainText("Hooks are installed");
+
+  const installed = readSettings();
+  expect(installed.hooks.Stop).toHaveLength(2);
+  expect(installed.hooks.Stop?.[0]).toEqual(userHooks.hooks.Stop[0]);
+  const script = /^node "(.+)"$/.exec(installed.hooks.PreToolUse?.[0]?.hooks[0]?.command ?? "")?.[1];
+  expect(script).toBeTruthy();
+
+  const session = "e2e00000-aaaa-bbbb-cccc-000000000001";
+  const main = "claude-e2e00000-aaa";
+  const sub = `${main}-agent-7`;
+  const hookInput = (name: string, extra: Record<string, unknown> = {}) =>
+    JSON.stringify({ hook_event_name: name, session_id: session, cwd: "/home/u/shop", permission_mode: "default", ...extra });
+  // Runs the hook exactly as Claude Code would: the installed script, with the hook input on stdin.
+  const runHook = (name: string, extra?: Record<string, unknown>) =>
+    new Promise<number | null>((resolve, reject) => {
+      const child = spawn(process.execPath, [script as string], { stdio: ["pipe", "ignore", "ignore"] });
+      child.on("error", reject);
+      child.on("close", resolve);
+      child.stdin.end(hookInput(name, extra));
+    });
+  const character = (agentId: string) => page.evaluate((id) => window.__agentOfficeDebug?.character(id) ?? null, agentId);
+
+  expect(await runHook("SessionStart", { source: "startup" })).toBe(0);
+  await expect(page.getByTestId("team-summary")).toHaveText("1 agent · 2 rooms");
+  expect(await runHook("UserPromptSubmit", { prompt: "please fix the login bug", prompt_id: "p1" })).toBe(0);
+  expect(await runHook("PreToolUse", { prompt_id: "p1", tool_name: "Edit", tool_use_id: "t1", tool_input: { file_path: "/home/u/shop/src/auth.ts" } })).toBe(0);
+  await expect.poll(() => character(main)).toMatchObject({ status: "working" });
+
+  await runHook("SubagentStart", { agent_id: "agent-7", agent_type: "Explore" });
+  await expect(page.getByTestId("team-summary")).toContainText("2 agents");
+  await runHook("PostToolUseFailure", { agent_id: "agent-7", agent_type: "Explore", tool_name: "Bash", tool_use_id: "t2", error: "exit 1" });
+  await expect.poll(() => character(sub), { timeout: 10_000 }).toMatchObject({ action: "debugging", status: "error" });
+
+  await page.getByRole("tab", { name: "Feed" }).click();
+  const rows = page.locator("[data-testid=event-list] li");
+  await expect(rows.filter({ hasText: "Editing auth.ts" })).toHaveCount(1);
+  await expect(rows.filter({ hasText: "Bash failed: exit 1" })).toContainText("Explore");
+  await expect(rows.filter({ hasText: "Started by Claude Code (shop)" })).toHaveCount(1);
+  await expect(page.getByText("please fix the login bug")).toHaveCount(0);
+
+  // Event-to-display latency, measured from sending the HTTP request to the simulation applying it.
+  const connection = JSON.parse(readFileSync(path.join(userData, "home", "connection.json"), "utf8")) as { port: number; token: string };
+  const latencies: number[] = [];
+  for (let i = 0; i < 10; i++) {
+    const sentAt = Date.now();
+    const response = await fetch(`http://127.0.0.1:${connection.port}/events/claude`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${connection.token}`, "content-type": "application/json" },
+      body: hookInput("PreToolUse", { tool_name: "Read", tool_use_id: `latency-${i}` }),
+    });
+    const { eventIds } = (await response.json()) as { eventIds: string[] };
+    const id = eventIds[0] as string;
+    await page.waitForFunction((eventId) => window.__agentOfficeDebug?.appliedAt(eventId) != null, id);
+    const appliedAt = await page.evaluate((eventId) => window.__agentOfficeDebug?.appliedAt(eventId) ?? 0, id);
+    latencies.push(appliedAt - sentAt);
+  }
+  const worst = Math.max(...latencies);
+  testInfo.annotations.push({ type: "event-to-display latency (ms)", description: latencies.join(", ") });
+  console.log(`event-to-display latency ms: ${latencies.join(", ")}`);
+  expect(worst).toBeLessThan(300);
+
+  await runHook("SessionEnd", { reason: "other" });
+  await expect.poll(() => character(main)).toMatchObject({ status: "offline" });
+
+  await page.getByRole("tab", { name: "Setup" }).click();
+  await page.getByRole("button", { name: "Remove hooks" }).click();
+  await expect(page.getByTestId("claude-status")).toHaveText("Hooks are not installed.");
+  expect(readSettings()).toEqual(userHooks);
   expect(problems).toEqual([]);
 });
 

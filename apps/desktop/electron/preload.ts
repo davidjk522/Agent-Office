@@ -12,6 +12,7 @@ const api: PreloadApi = {
   command: (command) => ipcRenderer.invoke(CHANNELS.command, command),
   queryEvents: (query) => ipcRenderer.invoke(CHANNELS.queryEvents, query),
   mock: (command) => ipcRenderer.invoke(CHANNELS.mock, command),
+  claude: (command) => ipcRenderer.invoke(CHANNELS.claude, command),
   onState: (listener) => subscribe(CHANNELS.state, listener),
   onEvents: (listener) => subscribe(CHANNELS.events, listener),
   onNotice: (listener) => subscribe(CHANNELS.notice, listener),

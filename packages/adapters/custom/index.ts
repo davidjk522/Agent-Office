@@ -60,7 +60,7 @@ export function createCustomAdapter(): EventAdapter {
           confidence: event.confidence,
         },
         ...(event.agent && event.agentId !== undefined
-          ? { agent: { id: event.agentId, source: "custom" as const, ...event.agent } }
+          ? { agents: [{ id: event.agentId, source: "custom" as const, ...event.agent }] }
           : {}),
       }));
       return { ok: true, items };

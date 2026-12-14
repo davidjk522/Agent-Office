@@ -16,6 +16,6 @@
     "noEmit": true,
     "types": ["node", "vite/client"]
   },
-  "include": ["apps", "packages", "tests", "vitest.config.mts", "playwright.config.ts"],
+  "include": ["apps", "packages", "services", "tests", "vitest.config.mts", "playwright.config.ts"],
   "exclude": ["**/node_modules", "**/dist"]
 }

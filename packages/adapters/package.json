@@ -6,6 +6,8 @@
   "exports": {
     "./custom": "./custom/index.ts",
     "./claude-code": "./claude-code/index.ts",
+    "./claude-code/installer": "./claude-code/installer.ts",
+    "./claude-code/hook-script": "./claude-code/hookScript.ts",
     "./copilot": "./copilot/index.ts"
   }
 }

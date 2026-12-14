@@ -161,9 +161,9 @@ describe("gateway", () => {
   it("drops duplicate events and keeps the history intact", () => {
     const { send, engine, emitted } = withTeam();
     const event: CustomEvent = { id: "same", type: "tool.started", agentId: "coder", payload: { toolName: "Read" } };
-    expect(send(event)).toEqual({ ok: true, accepted: 1, duplicates: 0 });
-    expect(send(event)).toEqual({ ok: true, accepted: 0, duplicates: 1 });
-    expect(send([event, { ...event, id: "other" }])).toEqual({ ok: true, accepted: 1, duplicates: 1 });
+    expect(send(event)).toEqual({ ok: true, accepted: 1, duplicates: 0, eventIds: ["same"] });
+    expect(send(event)).toEqual({ ok: true, accepted: 0, duplicates: 1, eventIds: [] });
+    expect(send([event, { ...event, id: "other" }])).toEqual({ ok: true, accepted: 1, duplicates: 1, eventIds: ["other"] });
     expect(emitted).toHaveLength(2);
     expect(engine.queryEvents({}).map((stored) => stored.id)).toEqual(["same", "other"]);
   });

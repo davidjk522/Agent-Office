@@ -1,4 +1,6 @@
+import { useEffect, useState } from "react";
 import type { MockTrigger } from "@agent-office/core";
+import type { ClaudeStatus } from "../../../electron/ipc/channels";
 import { useOfficeStore } from "../store/officeStore";
 
 const TRIGGERS: ReadonlyArray<readonly [MockTrigger, string]> = [
@@ -57,10 +59,144 @@ export function MockSection() {
   );
 }
 
+/** The local event server and the Claude Code hooks. */
+function IntegrationSection() {
+  const server = useOfficeStore((state) => state.server);
+  const [claude, setClaude] = useState<ClaudeStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const act = async (action: "status" | "install" | "uninstall") => {
+    setBusy(true);
+    setClaude(await useOfficeStore.getState().claude(action));
+    setBusy(false);
+  };
+  useEffect(() => {
+    void act("status");
+  }, []);
+
+  return (
+    <>
+      <section className="stack">
+        <h2>Event server</h2>
+        {server?.running ? (
+          <p data-testid="server-status">Listening on 127.0.0.1:{server.port}, this computer only.</p>
+        ) : (
+          <p className="errors" data-testid="server-status">
+            Not running{server?.error ? `: ${server.error}` : "."} Integrations cannot deliver events.
+          </p>
+        )}
+        <p className="hint">
+          Integrations find the port and access token in {server?.connectionFile ?? "the connection file"}.
+        </p>
+      </section>
+
+      <section className="stack">
+        <h2>Claude Code</h2>
+        <p data-testid="claude-status">
+          {claude === null
+            ? "Checking…"
+            : claude.installed
+              ? "Hooks are installed. New Claude Code sessions appear in the office."
+              : claude.registeredEvents.length > 0
+                ? "Hooks are partly installed. Install again to repair them."
+                : "Hooks are not installed."}
+        </p>
+        <div className="row">
+          <button type="button" className="primary" disabled={busy} onClick={() => void act("install")}>
+            {claude?.installed ? "Reinstall hooks" : "Install hooks"}
+          </button>
+          <button
+            type="button"
+            disabled={busy || !claude || claude.registeredEvents.length === 0}
+            onClick={() => void act("uninstall")}
+          >
+            Remove hooks
+          </button>
+        </div>
+        {claude?.message && <p className="hint">{claude.message}</p>}
+        {claude?.error && <p className="errors">{claude.error}</p>}
+        <p className="hint">
+          Adds Agent Office entries to {claude?.settingsPath ?? "your Claude Code settings"} and leaves your other hooks
+          alone. The hook only reports what happens (tool names, file paths, commands); it never sends prompt text or
+          file contents and cannot block or change what Claude Code does. Requires Node.js on your PATH.
+        </p>
+      </section>
+    </>
+  );
+}
+
+/** What is stored, and for how long. */
+function PrivacySection() {
+  const settings = useOfficeStore((state) => state.settings);
+  const [cleared, setCleared] = useState(false);
+  const update = (change: Partial<typeof settings>) =>
+    void useOfficeStore.getState().run({ type: "updateSettings", settings: change });
+  const bounded = (value: string, min: number, max: number) =>
+    Math.min(max, Math.max(min, Math.round(Number(value)) || min));
+
+  return (
+    <section className="stack">
+      <h2>Privacy and history</h2>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={settings.storeEventDetails}
+          onChange={(event) => update({ storeEventDetails: event.target.checked })}
+        />
+        Store event details (file paths, commands, messages)
+      </label>
+      <p className="hint">
+        Details are redacted for credentials before they are stored. With this off, only what happened and which tool
+        was used is kept. Everything stays on this computer.
+      </p>
+      <label className="inline-field">
+        Keep events for
+        <input
+          type="number"
+          min={1}
+          max={365}
+          value={settings.retentionDays}
+          onChange={(event) => update({ retentionDays: bounded(event.target.value, 1, 365) })}
+        />
+        days
+      </label>
+      <label className="inline-field">
+        Remove finished discovered agents after
+        <input
+          type="number"
+          min={10}
+          max={86400}
+          value={settings.discoveredAgentTtlSeconds}
+          onChange={(event) => update({ discoveredAgentTtlSeconds: bounded(event.target.value, 10, 86400) })}
+        />
+        seconds
+      </label>
+      <div className="row">
+        <button
+          type="button"
+          onClick={() =>
+            void useOfficeStore
+              .getState()
+              .run({ type: "clearEvents" })
+              .then((result) => {
+                setCleared(result.ok);
+                if (result.ok) useOfficeStore.setState({ events: [] });
+              })
+          }
+        >
+          Delete stored event history
+        </button>
+        {cleared && <span className="hint">Deleted.</span>}
+      </div>
+    </section>
+  );
+}
+
 export function SetupPanel() {
   return (
     <div className="stack">
+      <IntegrationSection />
       <MockSection />
+      <PrivacySection />
     </div>
   );
 }

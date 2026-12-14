@@ -65,8 +65,8 @@ export type OfficeSnapshot = z.infer<typeof OfficeSnapshotSchema>;
 /** One event produced by an adapter, before the gateway assigns ids and removes duplicates. */
 export type NormalizedEvent = {
   event: Omit<AgentEvent, "id"> & { id?: string };
-  /** Present when the source identifies the agent well enough to register it. */
-  agent?: DiscoveredAgent;
+  /** Agents the source identified well enough to register, parents before children. */
+  agents?: DiscoveredAgent[];
   /** Events with the same key are duplicates. Defaults to the event id when the source gave one. */
   dedupeKey?: string;
   /** How long `dedupeKey` is remembered; omit when the key is unique forever. */

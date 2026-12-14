@@ -10,7 +10,14 @@ import {
   type Settings,
   type Task,
 } from "@agent-office/shared";
-import type { MockCommand, PreloadApi, StateUpdate } from "../../../electron/ipc/channels";
+import type {
+  ClaudeStatus,
+  IntegrationCommand,
+  MockCommand,
+  PreloadApi,
+  ServerStatus,
+  StateUpdate,
+} from "../../../electron/ipc/channels";
 import { simulation } from "../game/simulation";
 
 declare global {
@@ -40,12 +47,14 @@ type OfficeState = {
   appliedAt: Map<string, number>;
   selectedAgentId: string | null;
   mockRunning: boolean;
+  server: ServerStatus | null;
   /** A message for the user about something that went wrong outside their control. */
   notice: string | null;
 
   hydrate(): Promise<void>;
   run(command: EngineCommand): Promise<ActionResult>;
   mock(command: MockCommand): Promise<void>;
+  claude(action: IntegrationCommand["action"]): Promise<ClaudeStatus | null>;
   selectAgent(agentId: string | null): void;
   dismissNotice(): void;
 };
@@ -95,6 +104,7 @@ export const useOfficeStore = create<OfficeState>((set, get) => {
     appliedAt: new Map(),
     selectedAgentId: null,
     mockRunning: false,
+    server: null,
     notice: null,
 
     async hydrate() {
@@ -110,7 +120,12 @@ export const useOfficeStore = create<OfficeState>((set, get) => {
         api.onNotice((notice) => set({ notice }));
         const initial = await api.init();
         applyState(initial.state);
-        set({ events: initial.recentEvents, mockRunning: initial.mock.running, notice: initial.notice });
+        set({
+          events: initial.recentEvents,
+          mockRunning: initial.mock.running,
+          server: initial.server,
+          notice: initial.notice,
+        });
       } catch (error) {
         set({ notice: describe(error) });
       } finally {
@@ -131,6 +146,15 @@ export const useOfficeStore = create<OfficeState>((set, get) => {
     async mock(command) {
       const status = await window.agentOffice?.mock(command);
       if (status) set({ mockRunning: status.running });
+    },
+
+    async claude(action) {
+      try {
+        return (await window.agentOffice?.claude({ action })) ?? null;
+      } catch (error) {
+        set({ notice: describe(error) });
+        return null;
+      }
     },
 
     selectAgent(agentId) {
