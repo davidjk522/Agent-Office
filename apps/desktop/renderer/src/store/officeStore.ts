@@ -1,5 +1,16 @@
 import { create } from "zustand";
-import type { ActionResult, ControlState, EngineCommand, EngineState, Issue, StatsReport, WorkloadSample } from "@agent-office/core";
+import type {
+  ActionResult,
+  AgentTimeMetrics,
+  ControlState,
+  EngineCommand,
+  EngineState,
+  Issue,
+  OfficeEnvironment,
+  StatsReport,
+  WeatherState,
+  WorkloadSample,
+} from "@agent-office/core";
 import {
   DEFAULT_SETTINGS,
   type Agent,
@@ -83,6 +94,12 @@ type OfficeState = {
   workloads: ReadonlyMap<string, AgentWorkload>;
   /** Draw workload bars above the characters. */
   showWorkload: boolean;
+  /** How each agent's observed time divides into work, waiting and idle. */
+  timeMetrics: ReadonlyMap<string, AgentTimeMetrics>;
+  /** The weather as the main process last fetched it; null until the app has connected. */
+  weather: WeatherState | null;
+  /** Clock, weather, lighting and activity level combined; what the office's surroundings are drawn from. */
+  environment: OfficeEnvironment | null;
   build: BuildState;
   /** User tasks, commands and what each agent's integration can do. */
   control: ControlState;
@@ -103,6 +120,8 @@ type OfficeState = {
   claude(action: IntegrationCommand["action"]): Promise<ClaudeStatus | null>;
   loadStats(): Promise<StatsReport | null>;
   loadWorkloadHistory(agentId: string): Promise<WorkloadSample[]>;
+  /** Fetches the weather now instead of waiting for the next scheduled refresh. */
+  refreshWeather(): Promise<void>;
   /** Replays stored events from the last `rangeMs` (everything when null). Returns a message when there is nothing to replay. */
   startReplay(rangeMs: number | null): Promise<string | null>;
   stopReplay(): void;
@@ -141,6 +160,7 @@ export const useOfficeStore = create<OfficeState>((set, get) => {
       tasks: update.tasks,
       settings: update.settings,
       workloads: new Map(update.workloads.map((workload) => [workload.agentId, workload])),
+      timeMetrics: new Map(update.timeMetrics.map((metrics) => [metrics.agentId, metrics])),
       layoutIssues: update.layoutIssues,
       selectedAgentId: update.agents.some((agent) => agent.id === selectedAgentId) ? selectedAgentId : null,
       selectedAgentIds: get().selectedAgentIds.filter((id) => update.agents.some((agent) => agent.id === id)),
@@ -181,6 +201,9 @@ export const useOfficeStore = create<OfficeState>((set, get) => {
     showHierarchy: false,
     workloads: new Map(),
     showWorkload: true,
+    timeMetrics: new Map(),
+    weather: null,
+    environment: null,
     build: { active: false, tool: "select", furnitureType: "plant", rotation: 0, roomCategory: "general", selection: null, message: null },
     replay: null,
     control: { tasks: [], commands: [], capabilities: {} },
@@ -202,12 +225,14 @@ export const useOfficeStore = create<OfficeState>((set, get) => {
         api.onEvents(applyEvents);
         api.onNotice((notice) => set({ notice }));
         api.onControl((control) => set({ control }));
+        api.onWeather((weather) => set({ weather }));
         const initial = await api.init();
         applyState(initial.state);
         set({
           events: initial.recentEvents,
           mockRunning: initial.mock.running,
           control: initial.control,
+          weather: initial.weather,
           server: initial.server,
           notice: initial.notice,
         });
@@ -248,6 +273,15 @@ export const useOfficeStore = create<OfficeState>((set, get) => {
       } catch (error) {
         set({ notice: describe(error) });
         return null;
+      }
+    },
+
+    async refreshWeather() {
+      try {
+        const weather = await window.agentOffice?.refreshWeather();
+        if (weather) set({ weather });
+      } catch (error) {
+        set({ notice: describe(error) });
       }
     },
 

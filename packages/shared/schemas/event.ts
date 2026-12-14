@@ -7,6 +7,7 @@ import {
   TASK_STATUSES,
 } from "../constants/index";
 import { AgentSourceSchema, IdSchema } from "./agent";
+import { DEFAULT_ENVIRONMENT_SETTINGS, EnvironmentSettingsSchema } from "./environment";
 
 export const AgentEventTypeSchema = z.enum(AGENT_EVENT_TYPES);
 
@@ -107,6 +108,7 @@ export const SettingsSchema = z.object({
   /** How long a discovered agent stays in the office after it goes offline. */
   discoveredAgentTtlSeconds: z.number().int().min(10).max(86_400),
   workload: WorkloadConfigSchema,
+  environment: EnvironmentSettingsSchema,
 });
 
 export const DEFAULT_SETTINGS: z.infer<typeof SettingsSchema> = {
@@ -121,6 +123,7 @@ export const DEFAULT_SETTINGS: z.infer<typeof SettingsSchema> = {
     thresholds: { low: 1, moderate: 31, high: 61, overloaded: 86 },
     sampleIntervalSeconds: 300,
   },
+  environment: DEFAULT_ENVIRONMENT_SETTINGS,
 };
 
 export const EventQuerySchema = z.object({

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { AgentContextMenu } from "./components/AgentContextMenu";
 import sampleTeam from "../../../../examples/sample-team.json";
+import { TopHud } from "./components/environment/Hud";
 import { FeedPanel } from "./components/FeedPanel";
 import { InspectorPanel } from "./components/InspectorPanel";
 import { OfficePanel } from "./components/OfficePanel";
@@ -24,7 +25,6 @@ const TABS = [
 export function App() {
   const hydrated = useOfficeStore((state) => state.hydrated);
   const agentCount = useOfficeStore((state) => state.agents.length);
-  const roomCount = useOfficeStore((state) => state.office?.rooms.length ?? 0);
   const selectedAgentId = useOfficeStore((state) => state.selectedAgentId);
   const notice = useOfficeStore((state) => state.notice);
   const replaying = useOfficeStore((state) => state.replay !== null);
@@ -50,9 +50,7 @@ export function App() {
 
       <header className="hud">
         <h1>Agent Office</h1>
-        <span data-testid="team-summary">
-          {agentCount} {agentCount === 1 ? "agent" : "agents"} · {roomCount} {roomCount === 1 ? "room" : "rooms"}
-        </span>
+        <TopHud />
         {replaying && <strong className="badge">Replay</strong>}
         {building && <strong className="badge">Build mode</strong>}
       </header>

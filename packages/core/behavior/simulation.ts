@@ -22,6 +22,8 @@ export type CharacterView = CharacterState & {
   moving: boolean;
   /** True while the character is carrying out a move the user ordered. */
   commanded: boolean;
+  /** True while the agent is offline and its character has left the office. */
+  away: boolean;
 };
 
 export type SimulationOptions = {
@@ -45,6 +47,8 @@ type Activity = {
   gathering?: Gathering;
   /** Ordered by the user rather than caused by an agent event. */
   user?: boolean;
+  /** Walking out: the character leaves the office when it arrives. */
+  leave?: boolean;
 };
 
 type Gathering = { expected: number; present: number; waitedMs: number };
@@ -65,6 +69,7 @@ type Character = {
   elapsed: number;
   blockedMs: number;
   queue: Activity[];
+  away: boolean;
 };
 
 const BLOCKED_PATIENCE_MS = 800;
@@ -137,10 +142,16 @@ export class Simulation {
           elapsed: 0,
           blockedMs: 0,
           queue: [],
+          // An agent that is already offline when the office opens is simply not in.
+          away: agent.status === "offline",
         });
         continue;
       }
-      if (options.statuses !== false) existing.status = agent.status;
+      if (options.statuses !== false && existing.status !== agent.status) {
+        const was = existing.status;
+        existing.status = agent.status;
+        this.updatePresence(existing, was);
+      }
       if (!layoutChanged) continue;
 
       const wasHome = existing.x === existing.home.x && existing.y === existing.home.y;
@@ -174,12 +185,17 @@ export class Simulation {
       character.action = "sitting";
       character.direction = "down";
       if (status) character.status = status;
+      character.away = character.status === "offline";
     }
   }
 
   handleEvent(event: AgentEvent): void {
     const subject = event.agentId === undefined ? undefined : this.characters.get(event.agentId);
-    if (subject) subject.status = nextStatus(subject.status, event);
+    if (subject) {
+      const was = subject.status;
+      subject.status = nextStatus(was, event);
+      this.updatePresence(subject, was);
+    }
 
     const behaviors = resolveBehavior(event).filter((behavior) => this.characters.has(behavior.agentId));
     const invited = behaviors.filter((behavior) => behavior.target?.kind === "meeting").length;
@@ -209,7 +225,7 @@ export class Simulation {
    */
   commandMove(agentIds: readonly string[], target: Point): Map<string, Point> {
     const assigned = new Map<string, Point>();
-    const movers = agentIds.flatMap((id) => this.characters.get(id) ?? []);
+    const movers = agentIds.flatMap((id) => this.characters.get(id) ?? []).filter((character) => !character.away);
     if (movers.length === 0 || !isWalkable(this.grid, target.x, target.y)) return assigned;
 
     const moverIds = new Set(movers.map((character) => character.agentId));
@@ -271,10 +287,11 @@ export class Simulation {
     if (this.characters.size === 0) return;
     const occupied = new Map<number, string>();
     for (const character of this.characters.values()) {
-      occupied.set(Math.round(character.y) * this.grid.width + Math.round(character.x), character.agentId);
+      if (!character.away) occupied.set(Math.round(character.y) * this.grid.width + Math.round(character.x), character.agentId);
     }
 
     for (const character of this.characters.values()) {
+      if (character.away) continue;
       if (!character.current) {
         const next = character.queue.shift();
         if (next) this.begin(character, next);
@@ -301,6 +318,10 @@ export class Simulation {
         const waiting = character.queue.length > 0;
         if (character.elapsed >= activity.maxMs || (waiting && character.elapsed >= activity.minMs)) {
           character.current = null;
+          if (activity.leave) {
+            character.away = true;
+            continue;
+          }
         }
       }
 
@@ -323,6 +344,7 @@ export class Simulation {
         animationQueue: character.queue.map((activity) => activity.action),
         state: character.state,
         status: character.status,
+        away: character.away,
         moving,
         commanded: character.current?.user === true,
       };
@@ -331,6 +353,34 @@ export class Simulation {
 
   view(agentId: string): CharacterView | undefined {
     return this.views().find((view) => view.agentId === agentId);
+  }
+
+  /** Where characters come into and go out of the office: the bottom-left corner of the floor. */
+  get entrance(): Point {
+    return { x: 0, y: Math.max(0, this.grid.height - 1) };
+  }
+
+  /**
+   * An agent going offline walks its character out of the office; one coming back walks it in.
+   * This follows the agent's observed status only, never the time of day.
+   */
+  private updatePresence(character: Character, was: AgentStatus): void {
+    const offline = character.status === "offline";
+    if (offline && was !== "offline" && !character.away) {
+      character.queue = [];
+      character.current = null;
+      character.queue.push({ action: "sitting", state: "idle", priority: PRIORITY.high, minMs: 0, maxMs: 0, place: this.entrance, count: 1, leave: true });
+    } else if (!offline && was === "offline") {
+      // Back before it reached the door, or back from outside.
+      character.queue = character.queue.filter((activity) => !activity.leave);
+      if (character.current?.leave) character.current = null;
+      if (character.away) {
+        character.away = false;
+        character.x = this.entrance.x;
+        character.y = this.entrance.y;
+        character.path = null;
+      }
+    }
   }
 
   private enqueue(character: Character, activity: Activity): void {

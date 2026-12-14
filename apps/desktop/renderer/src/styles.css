@@ -130,8 +130,10 @@ textarea {
   top: 12px;
   left: 12px;
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 14px;
+  gap: 4px 14px;
+  max-width: calc(100% - 460px);
   padding: 8px 12px;
   border: 2px solid var(--ink);
   background: var(--panel);
@@ -582,6 +584,49 @@ button.link {
 
 .room-list details select {
   width: auto;
+}
+
+.hud-clock {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.hud-clock strong {
+  color: var(--text);
+  font-size: 15px;
+}
+
+.hud-weather {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  color: var(--text);
+}
+
+.hud-weather.muted,
+.hud-weather .stale {
+  color: var(--muted);
+}
+
+.weather-icon {
+  align-self: center;
+}
+
+.hud-activity strong {
+  color: var(--text);
+}
+
+.hud-activity.activity-busy strong {
+  color: #f2c14e;
+}
+
+.hud-activity.activity-very_busy strong {
+  color: #f08a3c;
+}
+
+.inline-field input.wide {
+  width: 170px;
 }
 
 .swatch.load {

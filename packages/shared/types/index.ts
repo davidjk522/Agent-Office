@@ -15,6 +15,7 @@ import type {
   TaskPrioritySchema,
   UserTaskSchema,
 } from "../schemas/control";
+import type { EnvironmentSettingsSchema, WeatherDataSchema, WeatherLocationSchema } from "../schemas/environment";
 import type {
   AgentConnectionSchema,
   AgentEventSchema,
@@ -72,6 +73,10 @@ export type CommandStatus = z.infer<typeof CommandStatusSchema>;
 export type AgentCommand = z.infer<typeof AgentCommandSchema>;
 /** The outcome of issuing a command, as far as it is known when the call returns. */
 export type CommandResult = { status: CommandStatus; message?: string; commandId?: string; taskId?: string };
+
+export type WeatherLocation = z.infer<typeof WeatherLocationSchema>;
+export type WeatherData = z.infer<typeof WeatherDataSchema>;
+export type EnvironmentSettings = z.infer<typeof EnvironmentSettingsSchema>;
 
 export type Point = z.infer<typeof PointSchema>;
 export type Bounds = z.infer<typeof BoundsSchema>;

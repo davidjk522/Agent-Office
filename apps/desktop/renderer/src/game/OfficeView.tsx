@@ -3,6 +3,7 @@ import type { CharacterView } from "@agent-office/core";
 import { useOfficeStore } from "../store/officeStore";
 import { createPlaceholderAtlas } from "./assets/placeholderAtlas";
 import { createBuildHandler } from "./build";
+import { previewEnvironmentAt, startEnvironment } from "./environment/environmentController";
 import { activeLinks, type Link } from "./links";
 import { OfficeCanvas, type OfficeCanvasStats } from "./OfficeCanvas";
 import { replay, type ReplayStatus } from "./replay";
@@ -19,6 +20,8 @@ declare global {
       links(): readonly Link[];
       roomRect(roomId: string): { x: number; y: number; width: number; height: number } | null;
       replay(): ReplayStatus | null;
+      /** Shows the office as at another moment (epoch ms); null returns to the present. */
+      previewTime(timestamp: number | null): void;
     };
   }
 }
@@ -69,7 +72,9 @@ export function OfficeView({ rightInset }: { rightInset: number }) {
       canvas.setRightInset(insetRef.current);
 
       const sync = () => {
-        const { office, agents, selectedAgentIds, showLinks, showHierarchy, build, workloads, showWorkload } = useOfficeStore.getState();
+        const { office, agents, selectedAgentIds, showLinks, showHierarchy, build, workloads, showWorkload, environment } =
+          useOfficeStore.getState();
+        canvas.setEnvironment(environment);
         canvas.setBuildMode(build.active);
         canvas.setOverlay({ links: showLinks, hierarchy: showHierarchy });
         canvas.setOffice(office);
@@ -86,6 +91,7 @@ export function OfficeView({ rightInset }: { rightInset: number }) {
         links: () => activeLinks.active(),
         roomRect: (roomId) => canvas.roomRect(roomId),
         replay: () => replay.status(),
+        previewTime: (timestamp) => previewEnvironmentAt(timestamp),
       };
     });
 
@@ -101,6 +107,8 @@ export function OfficeView({ rightInset }: { rightInset: number }) {
   useEffect(() => {
     canvasRef.current?.setRightInset(rightInset);
   }, [rightInset]);
+
+  useEffect(() => startEnvironment(), []);
 
   return (
     <>

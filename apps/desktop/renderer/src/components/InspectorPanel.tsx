@@ -1,6 +1,7 @@
 import { useMemo, type ReactNode } from "react";
 import { useOfficeStore } from "../store/officeStore";
 import { AgentCommands } from "./AgentCommands";
+import { TimeSection } from "./TimeSection";
 import { WorkloadSection } from "./WorkloadSection";
 import { EventRow, formatTime, nameResolver } from "./FeedPanel";
 
@@ -107,6 +108,8 @@ export function InspectorPanel() {
       </dl>
 
       <WorkloadSection agentId={agent.id} />
+
+      <TimeSection agentId={agent.id} />
 
       <AgentCommands agentId={agent.id} />
 

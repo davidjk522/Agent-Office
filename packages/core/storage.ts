@@ -33,6 +33,9 @@ export interface EngineStorage {
   /** Tasks the user assigned to agents from Agent Office. */
   loadUserTasks(): UserTask[];
   saveUserTasks(tasks: readonly UserTask[]): void;
+  /** Small values kept between runs, such as the last weather result. */
+  loadCache(key: string): unknown;
+  saveCache(key: string, value: unknown): void;
   appendWorkloadSamples(samples: readonly WorkloadSample[]): void;
   /** Samples of one agent at or after `since`, oldest first. */
   queryWorkloadSamples(agentId: string, since: number): WorkloadSample[];
@@ -47,6 +50,15 @@ export class MemoryStorage implements EngineStorage {
   private events: AgentEvent[] = [];
   private userTasks: UserTask[] = [];
   private workloadSamples: WorkloadSample[] = [];
+  private readonly cache = new Map<string, unknown>();
+
+  loadCache(key: string): unknown {
+    return this.cache.get(key) ?? null;
+  }
+
+  saveCache(key: string, value: unknown): void {
+    this.cache.set(key, structuredClone(value));
+  }
 
   appendWorkloadSamples(samples: readonly WorkloadSample[]): void {
     this.workloadSamples.push(...samples);

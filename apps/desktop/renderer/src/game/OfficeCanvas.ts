@@ -1,6 +1,6 @@
 import "pixi.js/unsafe-eval";
 import { Application, Container, type FederatedPointerEvent } from "pixi.js";
-import type { CharacterView } from "@agent-office/core";
+import type { CharacterView, OfficeEnvironment } from "@agent-office/core";
 import { TILE_SIZE, type Agent, type AgentWorkload, type Bounds, type Office, type Point } from "@agent-office/shared";
 import type { SpriteAtlas } from "./assets/atlas";
 import type { Link } from "./links";
@@ -52,6 +52,7 @@ export class OfficeCanvas {
   private selected: ReadonlySet<string> = new Set();
   private box: { pointerId: number; startX: number; startY: number } | null = null;
   private rightInset = 0;
+  private environment: OfficeEnvironment | null = null;
   private workloads: ReadonlyMap<string, AgentWorkload> = new Map();
   private showWorkload = true;
   private showLinks = true;
@@ -95,6 +96,7 @@ export class OfficeCanvas {
     this.world.addChild(this.scene);
     this.scene.syncAgents(this.agents, this.selected);
     this.scene.applyWorkloads(this.workloads, this.showWorkload);
+    this.applyEnvironment();
 
     // Keep the user's camera unless the office itself changed size.
     const size = `${office.width}x${office.height}`;
@@ -109,6 +111,20 @@ export class OfficeCanvas {
     this.agents = agents;
     this.scene?.syncAgents(agents, this.selected);
     this.scene?.applyWorkloads(this.workloads, this.showWorkload);
+    this.applyEnvironment();
+  }
+
+  /** Shows the time of day, weather and activity the office is in. */
+  setEnvironment(environment: OfficeEnvironment | null): void {
+    if (environment === this.environment) return;
+    this.environment = environment;
+    this.applyEnvironment();
+  }
+
+  private applyEnvironment(): void {
+    if (!this.scene || !this.environment) return;
+    const working = new Set(this.agents.filter((agent) => agent.status === "working").map((agent) => agent.id));
+    this.scene.environment.apply(this.environment, working);
   }
 
   setWorkloads(workloads: ReadonlyMap<string, AgentWorkload>, show: boolean): void {
@@ -256,6 +272,7 @@ export class OfficeCanvas {
       const views = this.options.frame(Math.min(app.ticker.deltaMS, MAX_FRAME_MS));
       const now = performance.now();
       this.scene?.applyViews(views, now);
+      this.scene?.environment.update(now, app.ticker.deltaMS);
       this.scene?.drawOverlay(this.showLinks ? this.options.links() : [], this.showHierarchy ? this.agents : null, views, now);
     };
     app.ticker.add(tick);

@@ -475,6 +475,22 @@ export class OfficeStore implements EngineStorage {
     });
   }
 
+  loadCache(key: string): unknown {
+    const row = this.db.prepare("SELECT value FROM meta WHERE key = ?").get(`cache:${key}`) as Row | undefined;
+    if (!row) return null;
+    try {
+      return json(row.value);
+    } catch {
+      return null;
+    }
+  }
+
+  saveCache(key: string, value: unknown): void {
+    this.db
+      .prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+      .run(`cache:${key}`, JSON.stringify(value));
+  }
+
   appendWorkloadSamples(samples: readonly WorkloadSample[]): void {
     if (samples.length === 0) return;
     const insert = this.db.prepare("INSERT INTO workload_history (agent_id, timestamp, workload, level) VALUES (?, ?, ?, ?)");

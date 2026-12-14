@@ -3,7 +3,10 @@ import {
   CommandQueueAdapter,
   EventGateway,
   ObserveOnlyControlAdapter,
+  WeatherService,
   type ControlState,
+  type WeatherProvider,
+  type WeatherState,
   MOCK_TRIGGERS,
   MockGenerator,
   OfficeEngine,
@@ -19,9 +22,16 @@ export type HostListener = {
   events(events: AgentEvent[]): void;
   notice(message: string): void;
   control(state: ControlState): void;
+  weather(state: WeatherState): void;
 };
 
 const PUSH_INTERVAL_MS = 30;
+/** Used when no weather provider is given: there is simply no weather to report. */
+const OFFLINE_WEATHER: WeatherProvider = {
+  name: "none",
+  attribution: "",
+  getCurrentWeather: () => Promise.reject(new Error("No weather provider is configured.")),
+};
 const MOCK_INTERVAL_MS = 650;
 const RECENT_EVENTS = 300;
 
@@ -35,6 +45,8 @@ export class OfficeHost {
   readonly control: AgentControl;
   private readonly commandQueue = new CommandQueueAdapter();
   private controlChanged = false;
+  readonly weather: WeatherService;
+  private weatherConfig = "";
   private readonly mock = new MockGenerator(Date.now());
   private mockTimer: ReturnType<typeof setInterval> | null = null;
   private pushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -44,7 +56,13 @@ export class OfficeHost {
   private listener: HostListener | null = null;
   private notice: string | null = null;
 
-  constructor(storage: EngineStorage, adapters: readonly EventAdapter[], startupNotice: string | null = null) {
+  constructor(
+    storage: EngineStorage,
+    adapters: readonly EventAdapter[],
+    startupNotice: string | null = null,
+    /** Where real weather comes from. Without one, the weather is always unknown. */
+    weatherProvider: WeatherProvider = OFFLINE_WEATHER,
+  ) {
     this.notice = startupNotice;
     this.engine = new OfficeEngine(storage);
     this.gateway = new EventGateway(this.engine, adapters);
@@ -77,7 +95,16 @@ export class OfficeHost {
       this.schedulePush();
     });
 
+    // Weather is fetched here, away from the window, and only when the user has set a place.
+    this.weather = new WeatherService({
+      provider: weatherProvider,
+      cache: { load: () => storage.loadCache("weather"), save: (value) => storage.saveCache("weather", value) },
+    });
+    this.weather.onChange((state) => this.listener?.weather(state));
+    this.configureWeather();
+
     this.engine.onState(() => {
+      this.configureWeather();
       this.stateChanged = true;
       this.schedulePush();
     });
@@ -101,6 +128,7 @@ export class OfficeHost {
       recentEvents: this.engine.queryEvents({ order: "desc", limit: RECENT_EVENTS }).reverse(),
       mock: this.mockStatus(),
       control: this.control.getState(),
+      weather: this.weather.getState(),
       server,
       notice: this.notice,
     };
@@ -160,7 +188,16 @@ export class OfficeHost {
     return this.mockStatus();
   }
 
+  private configureWeather(): void {
+    const { weatherEnabled, location, refreshMinutes } = this.engine.getState().settings.environment;
+    const config = JSON.stringify([weatherEnabled, location, refreshMinutes]);
+    if (config === this.weatherConfig) return;
+    this.weatherConfig = config;
+    void this.weather.configure({ enabled: weatherEnabled, location, refreshMinutes });
+  }
+
   dispose(): void {
+    this.weather.dispose();
     this.stopMock();
     if (this.pushTimer) clearTimeout(this.pushTimer);
     this.pushTimer = null;

@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -11,7 +13,7 @@ let userData: string;
 let app: ElectronApplication | undefined;
 const problems: string[] = [];
 
-async function launch(): Promise<Page> {
+async function launch(extraEnv: Record<string, string> = {}): Promise<Page> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (value !== undefined && key !== "ELECTRON_RUN_AS_NODE" && key !== "VITE_DEV_SERVER_URL") env[key] = value;
@@ -25,6 +27,7 @@ async function launch(): Promise<Page> {
       AGENT_OFFICE_HOME: path.join(userData, "home"),
       AGENT_OFFICE_CLAUDE_SETTINGS: path.join(userData, "claude", "settings.json"),
       AGENT_OFFICE_PORT: "0",
+      ...extraEnv,
     },
   });
   const page = await app.firstWindow();
@@ -545,6 +548,116 @@ test("builds furniture and rooms that survive regeneration and a restart", async
   await expect(page.getByTestId("team-summary")).toContainText("5 agents");
   expect(await layout()).toEqual(regenerated);
   expect(problems).toEqual([]);
+});
+
+test("shows the real time, weather and office activity without touching agent state", async ({}, testInfo) => {
+  // A stand-in for the weather service, so the test does not depend on the internet or on today's weather.
+  const stub = { requests: [] as string[], down: false };
+  const weatherServer: Server = createServer((request, response) => {
+    stub.requests.push(request.url ?? "");
+    if (stub.down) {
+      response.writeHead(503).end();
+      return;
+    }
+    const body = request.url?.includes("/v1/search")
+      ? { results: [{ name: "Testville", country: "Testland", country_code: "TL", latitude: 12.5, longitude: 45.25 }] }
+      : { current: { temperature_2m: 7.2, relative_humidity_2m: 81, weather_code: 63, wind_speed_10m: 12 } };
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
+  });
+  await new Promise<void>((resolve) => weatherServer.listen(0, "127.0.0.1", resolve));
+  const weatherEnv = { AGENT_OFFICE_WEATHER_URL: `http://127.0.0.1:${(weatherServer.address() as AddressInfo).port}` };
+
+  try {
+    let page = await launch(weatherEnv);
+    await page.getByRole("button", { name: "Sample team", exact: true }).click();
+    await expect(page.getByTestId("team-summary")).toContainText("5 agents");
+    const connection = () => JSON.parse(readFileSync(path.join(userData, "home", "connection.json"), "utf8")) as { port: number; token: string };
+    const send = (body: unknown) =>
+      fetch(`http://127.0.0.1:${connection().port}/events/custom`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${connection().token}`, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const character = (agentId: string) => page.evaluate((id) => window.__agentOfficeDebug?.character(id) ?? null, agentId);
+
+    // The clock is the computer's own.
+    const expected = new Date();
+    await expect(page.getByTestId("hud-time")).toHaveText(/^\d\d:\d\d$/);
+    await expect(page.getByTestId("hud-date")).toContainText(expected.toLocaleDateString("en-US", { weekday: "long" }));
+    await expect(page.getByTestId("hud-date")).toContainText(String(expected.getFullYear()));
+
+    // No weather is requested until the user sets a place.
+    await expect(page.getByTestId("hud-weather")).toHaveText("Weather off");
+    expect(stub.requests).toEqual([]);
+    await page.getByRole("tab", { name: "Setup" }).click();
+    const settings = page.getByTestId("environment-settings");
+    await settings.getByLabel("Weather city").fill("Testville");
+    await settings.getByRole("button", { name: "Turn on real weather" }).click();
+    await expect(page.getByTestId("hud-weather")).toContainText("Rain");
+    await expect(page.getByTestId("hud-weather")).toContainText("7°C");
+    await expect(page.getByTestId("weather-status")).toContainText("in Testville, Testland");
+    expect(stub.requests.some((url) => url.includes("name=Testville"))).toBe(true);
+    expect(stub.requests.some((url) => url.includes("latitude=12.5&longitude=45.25"))).toBe(true);
+
+    // Office activity follows what the agents are observed doing.
+    await expect(page.getByTestId("hud-activity")).toHaveText("Quiet");
+    await send([
+      { type: "task.started", agentId: "coder", taskId: "night-1" },
+      { type: "task.started", agentId: "tester", taskId: "night-2" },
+      { type: "task.started", agentId: "reviewer", taskId: "night-3" },
+    ]);
+    await expect(page.getByTestId("hud-activity")).toHaveText("Busy");
+    await expect(page.getByTestId("hud-active-agents")).toContainText("3 / 5");
+    await page.screenshot({ path: testInfo.outputPath("day-rain.png") });
+
+    // Night, on a weekend: the office is drawn dark, but nobody is marked offline because of the hour.
+    const saturdayNight = new Date(2026, 11, 19, 23, 30).getTime();
+    await page.evaluate((timestamp) => window.__agentOfficeDebug?.previewTime(timestamp), saturdayNight);
+    await expect(page.getByTestId("hud-time")).toHaveText("23:30");
+    await expect(page.getByTestId("hud-date")).toContainText("Saturday");
+    await expect(page.getByTestId("hud-activity")).toHaveText("Busy");
+    expect(await character("coder")).toMatchObject({ status: "working", away: false });
+    type Agents = { agents: Array<{ id: string; status: string }> };
+    const statuses = (await api<Agents>("/agents")).agents.map((agent) => agent.status).sort();
+    expect(statuses).toEqual(["unknown", "unknown", "working", "working", "working"]);
+    await page.waitForTimeout(600);
+    await page.screenshot({ path: testInfo.outputPath("night-rain.png") });
+    // Characters stay clickable under the night's darkness.
+    type Rooms = { office: { rooms: Array<{ id: string; bounds: { x: number; y: number; width: number } }> } };
+    const development = (await api<Rooms>("/office")).office.rooms.find((room) => room.id === "room-development")!;
+    const rect = (await page.evaluate(() => window.__agentOfficeDebug?.roomRect("room-development") ?? null))!;
+    const size = rect.width / development.bounds.width;
+    const coder = (await character("coder"))!;
+    await page.mouse.click(rect.x + (coder.x - development.bounds.x + 0.5) * size, rect.y + (coder.y - development.bounds.y + 0.4) * size, { button: "right" });
+    await expect(page.getByTestId("agent-menu")).toContainText("Coding Agent");
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("agent-menu")).toHaveCount(0);
+    await page.getByRole("tab", { name: "Setup" }).click();
+    await page.evaluate(() => window.__agentOfficeDebug?.previewTime(null));
+
+    // An agent whose session ends walks out; that is an observed event, not the clock.
+    await send({ type: "session.ended", agentId: "reviewer" });
+    await expect.poll(() => character("reviewer"), { timeout: 30_000 }).toMatchObject({ status: "offline", away: true });
+    await expect(page.getByTestId("hud-active-agents")).toContainText("2 / 5");
+
+    // The weather service goes down: the last known weather stays, and the failure is reported.
+    stub.down = true;
+    await settings.getByRole("button", { name: "Refresh now" }).click();
+    await expect(page.getByTestId("weather-error")).toContainText("could not be refreshed");
+    await expect(page.getByTestId("hud-weather")).toContainText("Rain");
+    await expect(page.getByTestId("hud-weather")).toContainText("not updated");
+
+    // After a restart without a connection the cached weather is still used.
+    await quit();
+    page = await launch(weatherEnv);
+    await expect(page.getByTestId("team-summary")).toContainText("5 agents");
+    await expect(page.getByTestId("hud-weather")).toContainText("Rain");
+    await expect(page.getByTestId("hud-weather")).toContainText("not updated");
+    await expect(page.getByTestId("hud-activity")).toHaveText("Quiet");
+    expect(problems).toEqual([]);
+  } finally {
+    await new Promise<void>((resolve) => weatherServer.close(() => resolve()));
+  }
 });
 
 test("stays responsive with 30 active characters and restores quickly", async ({}, testInfo) => {

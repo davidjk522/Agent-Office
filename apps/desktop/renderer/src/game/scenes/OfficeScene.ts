@@ -3,6 +3,7 @@ import type { CharacterView } from "@agent-office/core";
 import { TILE_SIZE, type Agent, type AgentWorkload, type Bounds, type Office, type Room } from "@agent-office/shared";
 import type { SpriteAtlas } from "../assets/atlas";
 import { CharacterSprite } from "../entities/CharacterSprite";
+import { EnvironmentRenderer } from "../environment/EnvironmentRenderer";
 import { LINK_TTL_MS, type Link } from "../links";
 
 const T = TILE_SIZE;
@@ -28,6 +29,8 @@ export class OfficeScene extends Container {
   readonly pixelHeight: number;
   /** Drawn above the entities; cleared and redrawn by the canvas each frame. */
   readonly overlay = new Graphics();
+  /** The surroundings: ground, windows, darkness and weather. */
+  readonly environment: EnvironmentRenderer;
   private readonly entities = new Container();
   private readonly ghost = new Graphics();
 
@@ -42,8 +45,14 @@ export class OfficeScene extends Container {
     const background = new Container();
     const signs = new Container();
     this.entities.sortableChildren = true;
+    this.environment = new EnvironmentRenderer(office);
+    const { lighting, weather } = this.environment;
     // Signs sit under the characters so name tags and action bubbles are never hidden by them.
-    this.addChild(background, signs, this.entities, this.overlay, this.ghost);
+    // Darkness covers the furniture and characters; weather is drawn outside the building only.
+    this.addChild(lighting.ground, background, lighting.windows, signs, this.entities, lighting.darkness, this.overlay, weather.view, this.ghost);
+    // Under an interactive stage, anything drawn above the characters would swallow clicks meant
+    // for them (the darkness covers the whole office at night), so these layers ignore the pointer.
+    for (const layer of [lighting.darkness, this.overlay, weather.view, this.ghost, signs, lighting.windows]) layer.eventMode = "none";
 
     background.addChild(
       new TilingSprite({ texture: atlas.floor("corridor"), width: this.pixelWidth, height: this.pixelHeight }),
@@ -71,6 +80,11 @@ export class OfficeScene extends Container {
       sprite.zIndex = item.type === "rug" ? -1 : sprite.y - (item.type === "chair" ? 1 : 0);
       this.entities.addChild(sprite);
     }
+
+    // The office entrance, where characters arrive and leave: the bottom-left corner.
+    const entrance = new Sprite(atlas.doormat());
+    entrance.position.set(0, (office.height - 1) * T);
+    background.addChild(entrance);
   }
 
   /** Adds, updates and removes character sprites so there is one per agent. */
@@ -104,7 +118,8 @@ export class OfficeScene extends Container {
     for (const view of views) {
       const sprite = this.characters.get(view.agentId);
       if (!sprite) continue;
-      sprite.visible = true;
+      // An agent that is offline has left the office.
+      sprite.visible = !view.away;
       sprite.applyView(view, timeMs);
     }
   }

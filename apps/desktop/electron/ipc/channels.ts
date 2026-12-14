@@ -5,6 +5,7 @@ import type {
   EngineState,
   MockTrigger,
   StatsReport,
+  WeatherState,
   WorkloadSample,
 } from "@agent-office/core";
 import type { HookStatus } from "@agent-office/adapters/claude-code/installer";
@@ -19,6 +20,8 @@ export const CHANNELS = {
   stats: "office:stats",
   control: "office:control",
   workloadHistory: "office:workload-history",
+  weather: "office:weather",
+  refreshWeather: "office:refresh-weather",
   controlState: "office:control-state",
   state: "office:state",
   events: "office:events",
@@ -51,6 +54,7 @@ export type InitialState = {
   recentEvents: AgentEvent[];
   mock: MockStatus;
   control: ControlState;
+  weather: WeatherState;
   server: ServerStatus;
   notice: string | null;
 };
@@ -68,6 +72,9 @@ export type PreloadApi = {
   onControl(listener: (state: ControlState) => void): () => void;
   /** Stored workload samples of one agent, oldest first. */
   workloadHistory(agentId: string): Promise<WorkloadSample[]>;
+  onWeather(listener: (state: WeatherState) => void): () => void;
+  /** Fetches the weather now instead of waiting for the next scheduled refresh. */
+  refreshWeather(): Promise<WeatherState>;
   onState(listener: (update: StateUpdate) => void): () => void;
   onEvents(listener: (events: AgentEvent[]) => void): () => void;
   onNotice(listener: (message: string) => void): () => void;

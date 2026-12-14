@@ -23,6 +23,7 @@ import {
 } from "@agent-office/shared";
 import { buildAgent, parseAgentConfig, parseAgentInput, removeAgent } from "./agents/agentConfig";
 import { nextStatus } from "./agents/agentState";
+import { AgentTimeTracker, type AgentTimeMetrics } from "./agents/timeMetrics";
 import { validateAgentRelationships } from "./agents/validateAgents";
 import { interactionOf } from "./events/interactions";
 import { sanitizePayload } from "./events/redact";
@@ -57,6 +58,8 @@ export type EngineState = {
   settings: Settings;
   /** One entry per agent: its activity-based workload, or "unknown" when nothing was observed. */
   workloads: AgentWorkload[];
+  /** How each agent's observed time divides into work, waiting and idle. Computed when the state is read. */
+  timeMetrics: AgentTimeMetrics[];
   /** Problems found in the generated layout; empty for a healthy office. */
   layoutIssues: Issue[];
 };
@@ -122,6 +125,7 @@ export class OfficeEngine {
   private dirty = false;
   private readonly workload: WorkloadTracker;
   private readonly sampler = new WorkloadSampler();
+  private readonly time = new AgentTimeTracker();
   private readonly stateListeners = new Set<(state: EngineState) => void>();
   private readonly eventListeners = new Set<(event: AgentEvent) => void>();
   private readonly errorListeners = new Set<(message: string) => void>();
@@ -175,6 +179,7 @@ export class OfficeEngine {
       tasks: [...this.tasks.values()],
       settings: this.settings,
       workloads: this.agents.map((agent) => this.workload.workload(agent.id, this.settings.workload)),
+      timeMetrics: this.agents.map((agent) => this.time.metrics(agent.id, this.now())),
       layoutIssues: this.layoutIssues,
     };
   }
@@ -462,6 +467,7 @@ export class OfficeEngine {
       if (ids.has(agent.id)) continue;
       this.workload.forget(agent.id);
       this.sampler.forget(agent.id);
+      this.time.forget(agent.id);
     }
     for (const [id, connection] of this.connections) {
       if (!ids.has(connection.fromAgentId) || !ids.has(connection.toAgentId)) this.connections.delete(id);
@@ -537,6 +543,7 @@ export class OfficeEngine {
     const at = this.now();
     const status = nextStatus(agent.status, event);
     this.patchAgent(agent.id, (current) => ({ ...current, status, updatedAt: at }));
+    this.time.observe(agent.id, status, event.timestamp);
 
     if (event.type !== "session.ended") return;
     // The other agents of that session (for example subagents) end with it.
@@ -545,6 +552,7 @@ export class OfficeEngine {
       this.patchAgent(session.agentId, (current) =>
         current.source === event.source ? { ...current, status: "offline", updatedAt: at } : current,
       );
+      this.time.observe(session.agentId, "offline", event.timestamp);
     }
   }
 

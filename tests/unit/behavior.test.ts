@@ -346,6 +346,51 @@ describe("Simulation", () => {
     });
   });
 
+  describe("arriving and leaving", () => {
+    it("walks out when its session ends and back in when the agent returns", () => {
+      const { simulation, run, seat, view } = world();
+      simulation.handleEvent(event("tool.started", "coder", { toolName: "Edit" }));
+      run(200);
+      simulation.handleEvent(event("session.ended", "coder"));
+      run(200);
+      expect(view("coder")).toMatchObject({ status: "offline", moving: true, away: false });
+      run(30_000);
+      expect(view("coder")).toMatchObject({ away: true, ...simulation.entrance });
+
+      // Offline characters stay out, whatever else happens, and cannot be ordered around.
+      run(60_000);
+      expect(view("coder")?.away).toBe(true);
+      expect(simulation.commandMove(["coder"], { x: 0, y: 0 }).size).toBe(0);
+
+      simulation.handleEvent(event("session.started", "coder"));
+      expect(view("coder")).toMatchObject({ away: false, status: "idle", ...simulation.entrance });
+      run(30_000);
+      expect(view("coder")).toMatchObject({ ...seat("coder"), moving: false, action: "sitting" });
+    });
+
+    it("turns around if the agent comes back before its character reached the door", () => {
+      const { simulation, run, seat, view } = world();
+      simulation.handleEvent(event("agent.stopped", "tester"));
+      run(300);
+      simulation.handleEvent(event("tool.started", "tester", { toolName: "Bash" }));
+      run(30_000);
+      expect(view("tester")).toMatchObject({ away: false, status: "working", ...seat("tester") });
+    });
+
+    it("follows the status the engine reports, and starts offline agents outside", () => {
+      const { simulation, office, agents, run, view } = world();
+      const offline = agents.map((agent) => (agent.id === "reviewer" ? { ...agent, status: "offline" as const } : agent));
+      simulation.sync(office, offline);
+      run(30_000);
+      expect(view("reviewer")?.away).toBe(true);
+
+      const fresh = new Simulation();
+      fresh.sync(office, offline);
+      expect(fresh.view("reviewer")?.away).toBe(true);
+      expect(fresh.view("coder")?.away).toBe(false);
+    });
+  });
+
   it("simulates 30 busy characters well within a frame", () => {
     const agents = teamOf(30);
     const { simulation } = world(agents);

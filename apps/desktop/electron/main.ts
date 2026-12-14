@@ -3,7 +3,7 @@ import { app, BrowserWindow, ipcMain, shell, type IpcMainInvokeEvent } from "ele
 import { createClaudeCodeAdapter } from "@agent-office/adapters/claude-code";
 import { createCopilotAdapter } from "@agent-office/adapters/copilot";
 import { createCustomAdapter } from "@agent-office/adapters/custom";
-import { MemoryStorage, type EngineStorage } from "@agent-office/core";
+import { createOpenMeteoProvider, MemoryStorage, type EngineStorage } from "@agent-office/core";
 import { OfficeStore } from "@agent-office/storage";
 import { Integrations } from "./integrations";
 import { CHANNELS } from "./ipc/channels";
@@ -56,6 +56,7 @@ function registerIpc(officeHost: OfficeHost): void {
         events: (events) => send(CHANNELS.events, events),
         notice: (message) => send(CHANNELS.notice, message),
         control: (state) => send(CHANNELS.controlState, state),
+        weather: (state) => send(CHANNELS.weather, state),
       },
       integrations.serverStatus(),
     );
@@ -65,6 +66,11 @@ function registerIpc(officeHost: OfficeHost): void {
   handle(CHANNELS.mock, { running: false }, (payload) => officeHost.mockControl(payload));
   handle(CHANNELS.control, { status: "failed", message: "Untrusted sender." }, (payload) => officeHost.control.request(payload));
   handle(CHANNELS.workloadHistory, [], (payload) => officeHost.engine.workloadHistory(payload));
+  ipcMain.handle(CHANNELS.refreshWeather, async (event) => {
+    if (!trusted(event)) throw new Error("Untrusted sender.");
+    await officeHost.weather.refresh(true);
+    return officeHost.weather.getState();
+  });
   ipcMain.handle(CHANNELS.stats, (event) => {
     if (!trusted(event)) throw new Error("Untrusted sender.");
     return officeHost.engine.stats();
@@ -119,7 +125,12 @@ if (!app.requestSingleInstanceLock()) {
 
   void app.whenReady().then(async () => {
     const { storage, notice } = openStorage();
-    const officeHost = new OfficeHost(storage, [createCustomAdapter(), createClaudeCodeAdapter(), createCopilotAdapter()], notice);
+    // Tests point the app at a local stand-in so they never depend on the real weather service.
+    const weatherUrl = process.env.AGENT_OFFICE_WEATHER_URL;
+    const weather = createOpenMeteoProvider(
+      weatherUrl ? (url, init) => fetch(url.replace(/^https:\/\/[^/]+/, weatherUrl), init) : undefined,
+    );
+    const officeHost = new OfficeHost(storage, [createCustomAdapter(), createClaudeCodeAdapter(), createCopilotAdapter()], notice, weather);
     host = officeHost;
     officeHost.engine.pruneEvents();
     timers.push(

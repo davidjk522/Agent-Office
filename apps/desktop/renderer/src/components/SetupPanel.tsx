@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { MockTrigger } from "@agent-office/core";
 import type { ClaudeStatus } from "../../../electron/ipc/channels";
+import { EnvironmentSettings } from "./environment/EnvironmentSettings";
 import { useOfficeStore } from "../store/officeStore";
 
 const TRIGGERS: ReadonlyArray<readonly [MockTrigger, string]> = [
@@ -264,6 +265,7 @@ export function SetupPanel() {
   return (
     <div className="stack">
       <IntegrationSection />
+      <EnvironmentSettings />
       <MockSection />
       <WorkloadSettings />
       <PrivacySection />

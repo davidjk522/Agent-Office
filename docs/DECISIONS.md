@@ -166,6 +166,79 @@ Measured by the end-to-end tests on the development machine:
 | Target | Measured |
 | --- | --- |
 | 30 concurrent characters | 60 FPS with 30 characters and mock activity running |
-| Event-to-display under 300 ms | 45 to 92 ms from HTTP request to the simulation applying the event |
+| Event-to-display under 300 ms | 41 to 119 ms from HTTP request to the simulation applying the event |
 | Office generation under 1 second | Asserted in unit tests for 30 agents |
-| Restore under 3 seconds | About 1.9 s from window creation to all 30 characters on screen |
+| Restore under 3 seconds | 1.9 to 2.2 s from window creation to all 30 characters on screen; 3.3 to 4.3 s when the machine was busy with other work |
+
+## Direct character control
+
+A move order lives only in the simulation. It is an activity like any other, marked as the
+user's, so it uses the same pathfinding and collision rules, and it ends when the agent's next
+event arrives or after 45 seconds. The engine never hears about it, which is what keeps a
+character's position separate from its agent's state.
+
+## Construction
+
+- Edits are pure functions in `office/editOffice.ts`. Build mode previews an edit by running the
+  same function the engine will apply, so a green preview is always accepted.
+- Every edit is checked by `validateOffice`, which is what stops furniture from cutting a desk
+  or a doorway off.
+- The specification's `LayoutMetadata` is derived rather than stored three times: a room has
+  `locked` and `userModified`, a piece of furniture has `userPlaced`, and `layoutMetadata()`
+  turns either into `{ generated, userModified, locked }`.
+- Any edit in a room locks it. A locked room is never rebuilt by the generator: it keeps its
+  position, size and contents, and a team that outgrows it gets another room instead. This is
+  stricter than before, when a lock only kept the position.
+- A desk is a workstation (desk, chair and seat). Placing one adds real capacity that the
+  generator fills; one that an agent sits at cannot be removed.
+- Changing a room's kind gives it a new id, because ids encode the kind; the agents in it are
+  recorded in `Office.assignments` so the generator does not move them back by role.
+- Furniture has to be inside a room. Free-standing corridor furniture would need its own
+  ownership rules for regeneration.
+
+## Agent commands
+
+- `AgentControlAdapter` is the contract; each source has one. Claude Code's reports every
+  capability as false, because hooks are one-way and the first specification forbids
+  intercepting or changing what Claude Code does.
+- For custom and MCP agents, commands wait in a queue the agent polls. Polling doubles as the
+  capability declaration, so an agent that never asks has no capabilities and the UI disables
+  the commands with that reason. A listener that stops polling for 90 seconds stops counting.
+- A command's status only moves on what the agent reports. It is `requested` when sent, fails if
+  not picked up within a minute, and nothing in Agent Office sets `accepted` or `completed`.
+- Assigning a task does not animate anything. The character reacts when the agent's own events
+  arrive, which is the same path as any other activity.
+- Priority can be changed and a task withdrawn only before the agent has picked it up; after
+  that Agent Office has no way to enforce either.
+
+## Workload
+
+- Computed in the engine by `WorkloadTracker` from start and end events: tasks and tool calls
+  that have started and not ended. Time is not an input, so a long task does not look heavier.
+- `confidence` is `unknown` until an agent's first event, `estimated` once something had to be
+  assumed (an event without an id, a tool call whose end never arrived and timed out), and
+  `observed` otherwise.
+- History is sampled when the value changes (at most every 15 seconds) and otherwise every five
+  minutes, and pruned with the events.
+
+## Environment
+
+- `ClockService` is the only code that reads the time for the environment; lighting, the HUD and
+  the renderer get a clock from it. It can be given a time and a timezone, which is how the
+  tests cover timezone changes and how other times of day are previewed.
+- Lighting is a pure function of the clock and the weather. Each phase begins at a keyframe and
+  blends into the next, so values never jump; a test checks every boundary and midnight.
+- The renderer draws lighting with flat overlays (ground color, window tint, a darkness layer
+  with the lit rooms cut out, lamp and monitor glow), redrawn only when the state changes.
+  Weather particles are drawn outside the building only.
+- Weather is fetched in the main process on a timer, never from the render loop. It is off until
+  the user sets a place, because it is the one thing that leaves the machine. Failures keep the
+  cached result and are shown; with nothing cached the weather is `unknown`, not a guess.
+- Office activity and time metrics are computed from agent status and workload. The clock is not
+  an input to either, and nothing in the environment code can write to the engine. A weekend
+  only affects whether the lamps of an empty office are on.
+- `AGENT_OFFICE_WEATHER_URL` redirects weather requests; the end-to-end tests use it to run
+  against a local stand-in.
+- Layers drawn above the characters have `eventMode = "none"`. Under an interactive stage,
+  PixiJS lets any object on top take a click, and the darkness layer covers the whole office at
+  night; this was found by running the tests at night.
