@@ -1,7 +1,7 @@
 import "pixi.js/unsafe-eval";
 import { Application, Container, type FederatedPointerEvent } from "pixi.js";
 import type { CharacterView } from "@agent-office/core";
-import { TILE_SIZE, type Agent, type Office, type Point, type Room } from "@agent-office/shared";
+import { TILE_SIZE, type Agent, type Bounds, type Office, type Point } from "@agent-office/shared";
 import type { SpriteAtlas } from "./assets/atlas";
 import type { Link } from "./links";
 import { OfficeScene } from "./scenes/OfficeScene";
@@ -18,23 +18,19 @@ export type OfficeCanvasOptions = {
   frame(deltaMs: number): readonly CharacterView[];
   /** Runtime interactions to draw this frame. */
   links(): readonly Link[];
-  /** Whether a room may be dropped with its top-left wall tile at (x, y). */
-  canMoveRoom(roomId: string, x: number, y: number): boolean;
-  onMoveRoom(roomId: string, x: number, y: number): void;
+  /** Receives the pointer gestures of build mode, in tile coordinates. */
+  build: BuildHandler;
 };
 
-type RoomDrag = {
-  pointerId: number;
-  roomId: string;
-  /** Tile inside the room that was grabbed. */
-  grab: Point;
-  origin: Point;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  valid: boolean;
+export type BuildHandler = {
+  /** A press on a tile. Returns true when build mode takes the gesture, false to let the camera pan. */
+  down(tile: Point): boolean;
+  move(tile: Point): void;
+  up(tile: Point, cancelled: boolean): void;
+  /** The pointer moved over a tile without a button pressed. */
+  hover(tile: Point): void;
 };
+
 
 export type OfficeCanvasStats = { rooms: number; furniture: number; characters: number; zoom: number; fps: number };
 
@@ -61,8 +57,9 @@ export class OfficeCanvas {
   private sceneSize = "";
   private drag: { pointerId: number; x: number; y: number; moved: boolean } | null = null;
   private suppressTap = false;
-  private editMode = false;
-  private roomDrag: RoomDrag | null = null;
+  private buildMode = false;
+  /** Pointer id of the gesture build mode is handling. */
+  private buildDrag: number | null = null;
   private readonly disposers: Array<() => void> = [];
 
   private constructor(private readonly options: OfficeCanvasOptions) {}
@@ -116,13 +113,17 @@ export class OfficeCanvas {
     for (const [id, sprite] of this.scene?.characters ?? []) sprite.setSelected(this.selected.has(id));
   }
 
-  /** In edit mode dragging a room moves it instead of panning the camera. */
-  setEditMode(editMode: boolean): void {
-    this.editMode = editMode;
-    if (!editMode && this.roomDrag) {
-      this.roomDrag = null;
-      this.scene?.drawGhost(null, true);
-    }
+  /** In build mode pointer gestures edit the layout; the camera still pans from empty floor. */
+  setBuildMode(buildMode: boolean): void {
+    if (buildMode === this.buildMode) return;
+    this.buildMode = buildMode;
+    this.buildDrag = null;
+    this.scene?.drawGhost(null, true);
+  }
+
+  /** Shows a tile rectangle as a placement preview; null hides it. */
+  showGhost(bounds: Bounds | null, valid: boolean): void {
+    this.scene?.drawGhost(bounds, valid);
   }
 
   /** Where a room is on screen, in CSS pixels relative to the viewport. */
@@ -205,12 +206,6 @@ export class OfficeCanvas {
     };
   }
 
-  private roomAt(tile: Point): Room | undefined {
-    return this.scene?.office.rooms.find(
-      ({ bounds }) => tile.x >= bounds.x && tile.x < bounds.x + bounds.width && tile.y >= bounds.y && tile.y < bounds.y + bounds.height,
-    );
-  }
-
   private worldPoint(event: { clientX: number; clientY: number }): Point {
     const view = this.app.canvas.getBoundingClientRect();
     return {
@@ -232,11 +227,11 @@ export class OfficeCanvas {
     app.stage.hitArea = app.screen;
 
     app.stage.on("pointertap", (event: FederatedPointerEvent) => {
-      if (this.suppressTap || this.editMode || event.button !== 0) return;
+      if (this.suppressTap || this.buildMode || event.button !== 0) return;
       this.options.onSelectAgent(this.agentAt(event), event.shiftKey || event.ctrlKey || event.metaKey);
     });
     app.stage.on("rightclick", (event: FederatedPointerEvent) => {
-      if (this.editMode) return;
+      if (this.buildMode) return;
       this.options.onContext({
         agentId: this.agentAt(event),
         tile: this.tileAt(event),
@@ -269,27 +264,16 @@ export class OfficeCanvas {
     listen("pointerdown", (event) => {
       this.suppressTap = false;
       if (event.button !== 0) return;
-      if (event.shiftKey && !this.editMode) {
+      if (event.shiftKey && !this.buildMode) {
         const start = this.worldPoint(event);
         this.box = { pointerId: event.pointerId, startX: start.x, startY: start.y };
         view.setPointerCapture(event.pointerId);
         return;
       }
       const tile = this.tileAt(event);
-      const room = this.editMode ? this.roomAt(tile) : undefined;
-      if (room) {
-        const { x, y, width, height } = room.bounds;
-        this.roomDrag = {
-          pointerId: event.pointerId,
-          roomId: room.id,
-          grab: { x: tile.x - x, y: tile.y - y },
-          origin: { x, y },
-          x,
-          y,
-          width,
-          height,
-          valid: true,
-        };
+      if (this.buildMode && this.options.build.down(tile)) {
+        this.buildDrag = event.pointerId;
+        this.suppressTap = true;
         view.setPointerCapture(event.pointerId);
         return;
       }
@@ -315,19 +299,11 @@ export class OfficeCanvas {
         }
         return;
       }
-      const roomDrag = this.roomDrag;
-      if (roomDrag?.pointerId === event.pointerId) {
-        const tile = this.tileAt(event);
-        const x = tile.x - roomDrag.grab.x;
-        const y = tile.y - roomDrag.grab.y;
-        if (x === roomDrag.x && y === roomDrag.y) return;
-        roomDrag.x = x;
-        roomDrag.y = y;
-        const unmoved = x === roomDrag.origin.x && y === roomDrag.origin.y;
-        roomDrag.valid = unmoved || this.options.canMoveRoom(roomDrag.roomId, x, y);
-        this.scene?.drawGhost(unmoved ? null : roomDrag, roomDrag.valid);
+      if (this.buildDrag === event.pointerId) {
+        this.options.build.move(this.tileAt(event));
         return;
       }
+      if (this.buildMode && !this.drag) this.options.build.hover(this.tileAt(event));
       const drag = this.drag;
       if (!drag || drag.pointerId !== event.pointerId) return;
       const dx = event.clientX - drag.x;
@@ -351,12 +327,9 @@ export class OfficeCanvas {
         if (box && this.suppressTap && event.type === "pointerup") this.options.onSelectBox(this.scene?.charactersIn(box) ?? []);
         return;
       }
-      const roomDrag = this.roomDrag;
-      if (roomDrag?.pointerId === event.pointerId) {
-        this.roomDrag = null;
-        this.scene?.drawGhost(null, true);
-        const moved = roomDrag.x !== roomDrag.origin.x || roomDrag.y !== roomDrag.origin.y;
-        if (event.type === "pointerup" && moved && roomDrag.valid) this.options.onMoveRoom(roomDrag.roomId, roomDrag.x, roomDrag.y);
+      if (this.buildDrag === event.pointerId) {
+        this.buildDrag = null;
+        this.options.build.up(this.tileAt(event), event.type !== "pointerup");
         return;
       }
       if (this.drag?.pointerId !== event.pointerId) return;

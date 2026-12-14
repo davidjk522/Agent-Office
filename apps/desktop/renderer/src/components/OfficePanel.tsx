@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { DECOR_TYPES, type FurnitureType } from "@agent-office/shared";
 import { useOfficeStore } from "../store/officeStore";
+import { BuildPanel } from "./BuildPanel";
 
 const DECOR_LABELS: Record<(typeof DECOR_TYPES)[number], string> = {
   plant: "Plant",
@@ -15,7 +16,8 @@ export function OfficePanel() {
   const office = useOfficeStore((state) => state.office);
   const agentCount = useOfficeStore((state) => state.agents.length);
   const layoutIssues = useOfficeStore((state) => state.layoutIssues);
-  const editLayout = useOfficeStore((state) => state.editLayout);
+  const building = useOfficeStore((state) => state.build.active);
+  const [confirmReset, setConfirmReset] = useState(false);
   const replaying = useOfficeStore((state) => state.replay !== null);
   const [errors, setErrors] = useState<string[]>([]);
   const { run } = useOfficeStore.getState();
@@ -32,22 +34,39 @@ export function OfficePanel() {
         <div className="row">
           <button
             type="button"
-            className={editLayout ? "primary" : ""}
-            aria-pressed={editLayout}
+            className={building ? "primary" : ""}
+            aria-pressed={building}
             disabled={replaying}
-            onClick={() => useOfficeStore.setState({ editLayout: !editLayout })}
+            onClick={() => useOfficeStore.getState().setBuild({ active: !building, tool: "select", selection: null, message: null })}
           >
-            {editLayout ? "Done editing" : "Edit layout"}
+            {building ? "Done building" : "Build mode"}
           </button>
           <button type="button" onClick={() => void run({ type: "regenerateOffice" }).then((result) => setErrors(result.ok ? [] : result.errors))}>
             Regenerate office
           </button>
         </div>
         <p className="hint">
-          {editLayout
-            ? "Drag a room in the office to move it. A room you move is locked in place."
-            : "Adding or removing agents keeps rooms where they are. Regenerating lays everything out again, except rooms you have locked."}
+          Adding or removing agents keeps rooms where they are. Regenerating lays everything out again, except rooms you
+          have locked or built in.
         </p>
+        {building && <BuildPanel />}
+        <div className="row">
+          <button
+            type="button"
+            onClick={() => {
+              if (!confirmReset) return setConfirmReset(true);
+              setConfirmReset(false);
+              void run({ type: "resetLayout" }).then((result) => setErrors(result.ok ? [] : result.errors));
+            }}
+          >
+            {confirmReset ? "Click again to discard everything you built" : "Reset to automatic layout"}
+          </button>
+          {confirmReset && (
+            <button type="button" onClick={() => setConfirmReset(false)}>
+              Keep it
+            </button>
+          )}
+        </div>
       </section>
 
       {(errors.length > 0 || layoutIssues.length > 0) && (

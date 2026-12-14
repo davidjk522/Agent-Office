@@ -6,7 +6,10 @@ import {
   type AgentConnection,
   type AgentEvent,
   type AgentSession,
+  type FurnitureRotation,
+  type FurnitureType,
   type Office,
+  type RoomCategory,
   type Settings,
   type Task,
 } from "@agent-office/shared";
@@ -29,6 +32,20 @@ declare global {
 }
 
 export type { ActionResult };
+
+export type BuildTool = "select" | "place" | "room" | "delete";
+
+/** Build mode: the active tool, what it would place, and what is selected. */
+export type BuildState = {
+  active: boolean;
+  tool: BuildTool;
+  furnitureType: FurnitureType;
+  rotation: FurnitureRotation;
+  roomCategory: RoomCategory;
+  selection: { kind: "furniture" | "room"; id: string } | null;
+  /** Why the last build action was refused, if it was. */
+  message: string | null;
+};
 
 /** Events kept in the window for the feed; the full history stays in the database. */
 const MAX_FEED_EVENTS = 1000;
@@ -58,8 +75,7 @@ type OfficeState = {
   showLinks: boolean;
   /** Draw the organizational hierarchy between desks. */
   showHierarchy: boolean;
-  /** Dragging rooms in the office moves them. */
-  editLayout: boolean;
+  build: BuildState;
   /** Set while a recorded history is replayed instead of live activity. */
   replay: ReplayStatus | null;
   mockRunning: boolean;
@@ -78,6 +94,7 @@ type OfficeState = {
   /** Selects one agent, or with `additive` adds it to (or removes it from) the selection. */
   selectAgent(agentId: string | null, additive?: boolean): void;
   selectAgents(agentIds: string[]): void;
+  setBuild(change: Partial<BuildState>): void;
   dismissNotice(): void;
 };
 
@@ -142,7 +159,7 @@ export const useOfficeStore = create<OfficeState>((set, get) => {
     contextMenu: null,
     showLinks: true,
     showHierarchy: false,
-    editLayout: false,
+    build: { active: false, tool: "select", furnitureType: "plant", rotation: 0, roomCategory: "general", selection: null, message: null },
     replay: null,
     mockRunning: false,
     server: null,
@@ -217,7 +234,7 @@ export const useOfficeStore = create<OfficeState>((set, get) => {
           limit: MAX_REPLAY_EVENTS,
         });
         if (history.length === 0) return "There are no stored events in that period.";
-        set({ editLayout: false });
+        get().setBuild({ active: false });
         replay.start(history);
         return null;
       } catch (error) {
@@ -244,6 +261,10 @@ export const useOfficeStore = create<OfficeState>((set, get) => {
       const current = get().selectedAgentIds;
       const next = current.includes(agentId) ? current.filter((id) => id !== agentId) : [...current, agentId];
       set({ selectedAgentIds: next, selectedAgentId: next.at(-1) ?? null });
+    },
+
+    setBuild(change) {
+      set({ build: { ...get().build, ...change } });
     },
 
     selectAgents(agentIds) {

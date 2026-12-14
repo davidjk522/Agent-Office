@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { DIRECTIONS, FURNITURE_TYPES, ROOM_CATEGORIES } from "../constants/index";
+import { DIRECTIONS, FURNITURE_ROTATIONS, FURNITURE_TYPES, ROOM_CATEGORIES } from "../constants/index";
 import { AgentActionSchema, AgentSchema } from "./agent";
 
 const Tile = z.number().int().nonnegative();
@@ -21,7 +21,16 @@ export const RoomSchema = z.object({
   assignedAgentIds: z.array(z.string().min(1)),
   /** The gap in the room's wall. */
   door: PointSchema,
-  /** A locked room keeps its position when the office is regenerated. */
+  /** A locked room keeps its position, size and contents when the office is regenerated. */
+  locked: z.boolean(),
+  /** True once the user has built in, resized, retyped or created the room. */
+  userModified: z.boolean().optional(),
+});
+
+/** How the generator has to treat an object. Derived from a room or a piece of furniture. */
+export const LayoutMetadataSchema = z.object({
+  generated: z.boolean(),
+  userModified: z.boolean(),
   locked: z.boolean(),
 });
 
@@ -47,6 +56,10 @@ export const FurnitureSchema = z.object({
   height: Size,
   /** Solid furniture blocks movement. */
   solid: z.boolean(),
+  /** Clockwise, in degrees. `width` and `height` already describe the rotated footprint. */
+  rotation: z.literal([...FURNITURE_ROTATIONS]).optional(),
+  /** True for furniture the user placed, moved or rotated. */
+  userPlaced: z.boolean().optional(),
 });
 
 export const OfficeSchema = z.object({
@@ -58,6 +71,8 @@ export const OfficeSchema = z.object({
   desks: z.array(DeskSchema),
   furniture: z.array(FurnitureSchema),
   layoutVersion: z.number().int().positive(),
+  /** Agents the user put in a specific room (agent id to room id), overriding the role-based choice. */
+  assignments: z.record(z.string(), z.string()).optional(),
 });
 
 export const CharacterStateSchema = z.object({

@@ -18,6 +18,7 @@ export * from "./events/redact";
 export * from "./events/tools";
 export * from "./office/classifyRole";
 export * from "./office/editOffice";
+export * from "./office/furnitureCatalog";
 export * from "./office/generateOffice";
 export * from "./office/layout";
 export * from "./office/roomPlanner";

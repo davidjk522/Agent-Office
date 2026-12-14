@@ -28,7 +28,7 @@ export function App() {
   const selectedAgentId = useOfficeStore((state) => state.selectedAgentId);
   const notice = useOfficeStore((state) => state.notice);
   const replaying = useOfficeStore((state) => state.replay !== null);
-  const editLayout = useOfficeStore((state) => state.editLayout);
+  const building = useOfficeStore((state) => state.build.active);
   const [panelOpen, setPanelOpen] = useState(true);
   const [tab, setTab] = useState<Tab>("team");
 
@@ -53,7 +53,7 @@ export function App() {
           {agentCount} {agentCount === 1 ? "agent" : "agents"} · {roomCount} {roomCount === 1 ? "room" : "rooms"}
         </span>
         {replaying && <strong className="badge">Replay</strong>}
-        {editLayout && <strong className="badge">Editing layout</strong>}
+        {building && <strong className="badge">Build mode</strong>}
       </header>
 
       <div className="replay-dock" style={{ right: panelOpen ? PANEL_WIDTH : 0 }}>

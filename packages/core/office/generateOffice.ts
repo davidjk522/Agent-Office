@@ -54,6 +54,7 @@ type Draft = {
   name: string;
   category: RoomCategory;
   locked: boolean;
+  userModified?: boolean;
   plan: RoomPlan;
   /** Agent seated at each desk of the plan, by desk index. */
   seating: (string | undefined)[];
@@ -66,9 +67,9 @@ type Draft = {
 const EMPTY_OFFICE = { width: 16, height: 10 };
 
 /** The first room of a category is `room-<category>`; further ones get a number. */
-const roomIdFor = (category: RoomCategory, index = 1) => (index === 1 ? `room-${category}` : `room-${category}-${index}`);
-const roomIndexOf = (roomId: string, category: RoomCategory) => Number(roomId.slice(`room-${category}-`.length)) || 1;
-const roomNameFor = (category: RoomCategory, index: number) => (index === 1 ? ROOM_NAMES[category] : `${ROOM_NAMES[category]} ${index}`);
+export const roomIdFor = (category: RoomCategory, index = 1) => (index === 1 ? `room-${category}` : `room-${category}-${index}`);
+export const roomIndexOf = (roomId: string, category: RoomCategory) => Number(roomId.slice(`room-${category}-`.length)) || 1;
+export const roomNameFor = (category: RoomCategory, index: number) => (index === 1 ? ROOM_NAMES[category] : `${ROOM_NAMES[category]} ${index}`);
 
 type RoomGroup = { id: string; index: number; room?: Room; agentIds: string[]; deskCount: number };
 
@@ -94,7 +95,8 @@ function assignRooms(category: RoomCategory, agentIds: readonly string[], rooms:
     while (waiting.length > 0 && group.agentIds.length < limit) group.agentIds.push(waiting.shift() as string);
   };
   for (const group of groups) fill(group, Math.min(group.deskCount, MAX_DESKS_PER_ROOM));
-  for (const group of groups) fill(group, MAX_DESKS_PER_ROOM);
+  // A locked room is the user's: it is never rebuilt to make space, so it only offers the desks it has.
+  for (const group of groups) fill(group, group.room?.locked ? group.deskCount : MAX_DESKS_PER_ROOM);
 
   if (waiting.length > 0) {
     // Spread the rest evenly instead of leaving one nearly empty room at the end.
@@ -132,6 +134,8 @@ function planFromPrevious(room: Room, previous: Office): { plan: RoomPlan; seati
           width: item.width,
           height: item.height,
           solid: item.solid,
+          ...(item.rotation !== undefined ? { rotation: item.rotation } : {}),
+          ...(item.userPlaced ? { userPlaced: true } : {}),
         })),
     },
     seating: desks.map((desk) => desk.agentId),
@@ -163,16 +167,20 @@ export function generateOffice(agents: readonly Agent[], options: GenerateOption
   const { previous, mode = "incremental" } = options;
   const issues: Issue[] = [];
 
+  const reusableRooms = (previous?.rooms ?? []).filter((room) => mode === "incremental" || room.locked);
   const categories: Record<string, RoomCategory> = {};
   const grouped = new Map<RoomCategory, string[]>();
   for (const agent of agents) {
-    const { category } = classifyRole(agent);
+    // A room the user assigned the agent to wins over the room its role would pick.
+    const assignedRoom = reusableRooms.find(
+      (room) => room.id === previous?.assignments?.[agent.id] && room.assignedAgentIds.includes(agent.id),
+    );
+    const category = assignedRoom?.category ?? classifyRole(agent).category;
     categories[agent.id] = category;
     grouped.set(category, [...(grouped.get(category) ?? []), agent.id]);
   }
 
-  const reusable = (category: RoomCategory): Room[] =>
-    (previous?.rooms ?? []).filter((room) => room.category === category && (mode === "incremental" || room.locked));
+  const reusable = (category: RoomCategory): Room[] => reusableRooms.filter((room) => room.category === category);
 
   const drafts: Draft[] = [];
   for (const category of ROOM_CATEGORIES) {
@@ -189,6 +197,7 @@ export function generateOffice(agents: readonly Agent[], options: GenerateOption
         name: existing?.name ?? roomNameFor(category, group.index),
         category,
         locked: existing?.locked ?? false,
+        ...(existing?.userModified ? { userModified: true } : {}),
         ...(existing ? { preferred: { x: existing.bounds.x, y: existing.bounds.y } } : {}),
       };
       const unchangedRank = existing?.locked ? 0 : 1;
@@ -198,7 +207,7 @@ export function generateOffice(agents: readonly Agent[], options: GenerateOption
         if (agents.length === 0 && !existing?.locked) continue;
         const seatsNeeded = meetingSeatsFor(agents.length);
         const seatsAvailable = kept?.plan.furniture.filter((item) => item.type === "chair").length ?? 0;
-        if (kept && seatsAvailable >= seatsNeeded) {
+        if (kept && (seatsAvailable >= seatsNeeded || existing?.locked)) {
           drafts.push({ ...base, plan: kept.plan, seating: [], rank: unchangedRank });
         } else {
           drafts.push({ ...base, plan: planMeetingRoom(seatsNeeded), seating: [], rank: rebuiltRank });
@@ -268,6 +277,7 @@ export function generateOffice(agents: readonly Agent[], options: GenerateOption
       assignedAgentIds: draft.seating.filter((agentId): agentId is string => agentId !== undefined),
       door: { x: origin.x + draft.plan.door.x, y: origin.y + draft.plan.door.y },
       locked: draft.locked,
+      ...(draft.userModified ? { userModified: true } : {}),
     });
     draft.plan.desks.forEach((desk, index) => {
       const agentId = draft.seating[index];
@@ -295,6 +305,8 @@ export function generateOffice(agents: readonly Agent[], options: GenerateOption
         width: item.width,
         height: item.height,
         solid: item.solid,
+        ...(item.rotation !== undefined ? { rotation: item.rotation } : {}),
+        ...(item.userPlaced ? { userPlaced: true } : {}),
       });
     }
   }
@@ -309,6 +321,13 @@ export function generateOffice(agents: readonly Agent[], options: GenerateOption
     furniture,
     layoutVersion: (previous?.layoutVersion ?? 0) + 1,
   };
+  // Manual assignments survive as long as the agent still sits in that room.
+  const assignments = Object.fromEntries(
+    Object.entries(previous?.assignments ?? {}).filter(([agentId, roomId]) =>
+      rooms.some((room) => room.id === roomId && room.assignedAgentIds.includes(agentId)),
+    ),
+  );
+  if (Object.keys(assignments).length > 0) office.assignments = assignments;
 
   const seatByAgent = new Map(desks.flatMap((desk) => (desk.agentId ? [[desk.agentId, desk.seat] as const] : [])));
   const characters: CharacterState[] = agents.flatMap((agent) => {

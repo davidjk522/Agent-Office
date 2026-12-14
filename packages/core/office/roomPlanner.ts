@@ -1,4 +1,4 @@
-import { MAX_DESKS_PER_ROOM, type FurnitureType, type Point, type RoomCategory } from "@agent-office/shared";
+import { MAX_DESKS_PER_ROOM, type FurnitureRotation, type FurnitureType, type Point, type RoomCategory } from "@agent-office/shared";
 
 /** A room described in coordinates relative to its own top-left wall tile. */
 export type RoomPlan = {
@@ -18,6 +18,8 @@ export type PlanFurniture = {
   width: number;
   height: number;
   solid: boolean;
+  rotation?: FurnitureRotation;
+  userPlaced?: boolean;
 };
 
 const CATEGORY_PROP: Record<Exclude<RoomCategory, "meeting">, FurnitureType> = {

@@ -24,6 +24,7 @@ import type {
   DirectionSchema,
   FurnitureSchema,
   FurnitureTypeSchema,
+  LayoutMetadataSchema,
   OfficeSchema,
   OfficeSnapshotSchema,
   PointSchema,
@@ -59,6 +60,8 @@ export type Room = z.infer<typeof RoomSchema>;
 export type Desk = z.infer<typeof DeskSchema>;
 export type Furniture = z.infer<typeof FurnitureSchema>;
 export type Office = z.infer<typeof OfficeSchema>;
+export type LayoutMetadata = z.infer<typeof LayoutMetadataSchema>;
+export type FurnitureRotation = NonNullable<Furniture["rotation"]>;
 export type CharacterState = z.infer<typeof CharacterStateSchema>;
 export type OfficeSnapshot = z.infer<typeof OfficeSnapshotSchema>;
 

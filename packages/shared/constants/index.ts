@@ -94,7 +94,15 @@ export const FURNITURE_TYPES = [
   "whiteboard",
   "cabinet",
   "water-cooler",
+  "sofa",
+  "computer",
+  "lamp",
+  "rug",
 ] as const;
+
+export const FURNITURE_ROTATIONS = [0, 90, 180, 270] as const;
+/** Smallest room a user can create or shrink to, walls included. */
+export const MIN_ROOM_SIZE = 5;
 
 /** Character sprite variants. A sprite atlas must provide a sprite for each id. */
 export const CHARACTER_IDS = [

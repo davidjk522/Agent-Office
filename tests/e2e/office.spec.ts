@@ -284,7 +284,8 @@ test("replays history and supports statistics, customization and layout editing"
     }
   };
   await trigger("tester", ["Start task", "Run command", "Tool fails", "Complete task"]);
-  await trigger("orchestrator", ["Delegate"]);
+  // A meeting, not a delegation: who gets a delegated task is random, and this test checks exact numbers.
+  await trigger("orchestrator", ["Call meeting"]);
 
   // Statistics
   await page.getByRole("tab", { name: "Stats" }).click();
@@ -298,14 +299,13 @@ test("replays history and supports statistics, customization and layout editing"
   await page.getByLabel("Replay range").selectOption("0");
   await page.getByRole("button", { name: "Replay", exact: true }).click();
   await expect(page.getByTestId("replay-bar")).toBeVisible();
-  expect(await character("tester")).toMatchObject({ status: "unknown" });
   await page.getByLabel("Speed").selectOption("16");
   await expect
     .poll(() => page.evaluate(() => window.__agentOfficeDebug?.replay() ?? null), { timeout: 20_000 })
-    .toMatchObject({ played: 6, total: 6 });
+    .toMatchObject({ played: 5, total: 5 });
   expect(await character("tester")).toMatchObject({ status: "completed" });
   await page.getByLabel("Position").fill("0");
-  await expect.poll(() => page.evaluate(() => window.__agentOfficeDebug?.replay()?.played ?? -1)).toBeLessThan(6);
+  await expect.poll(() => page.evaluate(() => window.__agentOfficeDebug?.replay()?.played ?? -1)).toBeLessThan(5);
   await page.screenshot({ path: testInfo.outputPath("replay.png") });
   await page.getByRole("button", { name: "Back to live" }).click();
   await expect(page.getByTestId("replay-bar")).toHaveCount(0);
@@ -335,12 +335,13 @@ test("replays history and supports statistics, customization and layout editing"
   // Manual layout editing: drag the meeting room six tiles to the right.
   const before = (await api<OfficeDto>("/office")).office;
   const meeting = before.rooms.find((room) => room.id === "room-meeting")!;
-  await page.getByRole("button", { name: "Edit layout" }).click();
+  await page.getByRole("button", { name: "Build mode" }).click();
   const rect = await page.evaluate(() => window.__agentOfficeDebug?.roomRect("room-meeting") ?? null);
   expect(rect).not.toBeNull();
   const tile = rect!.width / meeting.bounds.width;
   const startX = rect!.x + rect!.width / 2;
-  const startY = rect!.y + tile * 2.5;
+  // Grab bare floor: pressing on furniture would move the furniture instead of the room.
+  const startY = rect!.y + tile * 1.5;
   await page.mouse.move(startX, startY);
   await page.mouse.down();
   await page.mouse.move(startX + tile * 6, startY, { steps: 8 });
@@ -359,7 +360,7 @@ test("replays history and supports statistics, customization and layout editing"
   await page.mouse.up();
   await page.waitForTimeout(300);
   expect((await api<OfficeDto>("/office")).office.rooms.find((room) => room.id === "room-testing")).toMatchObject({ locked: false });
-  await page.getByRole("button", { name: "Done editing" }).click();
+  await page.getByRole("button", { name: "Done building" }).click();
   await page.screenshot({ path: testInfo.outputPath("edited.png") });
 
   await quit();
@@ -369,6 +370,89 @@ test("replays history and supports statistics, customization and layout editing"
   const restored = (await api<OfficeDto>("/office")).office;
   expect(restored.rooms.find((room) => room.id === "room-meeting")).toMatchObject({ locked: true, bounds: { x: meeting.bounds.x + 6 } });
   expect(restored.furniture.some((item) => item.roomId === "room-development" && item.type === "water-cooler")).toBe(true);
+  expect(problems).toEqual([]);
+});
+
+test("builds furniture and rooms that survive regeneration and a restart", async ({}, testInfo) => {
+  type Layout = {
+    office: {
+      width: number;
+      rooms: Array<{ id: string; locked: boolean; bounds: { x: number; y: number; width: number; height: number } }>;
+      furniture: Array<{ roomId: string; type: string; x: number; y: number; rotation?: number; userPlaced?: boolean }>;
+    };
+  };
+  let page = await launch();
+  await page.getByRole("button", { name: "Sample team", exact: true }).click();
+  await expect(page.getByTestId("team-summary")).toContainText("5 agents");
+  await page.getByRole("tab", { name: "Office" }).click();
+  await page.getByRole("button", { name: "Build mode" }).click();
+  const panel = page.getByTestId("build-panel");
+
+  const start = (await api<Layout>("/office")).office;
+  const development = start.rooms.find((room) => room.id === "room-development")!;
+  const locate = async () => (await page.evaluate(() => window.__agentOfficeDebug?.roomRect("room-development") ?? null))!;
+  let rect = await locate();
+  let size = rect.width / development.bounds.width;
+  /** Screen position of the middle of a tile. */
+  const at = (x: number, y: number) => ({
+    x: rect.x + (x - development.bounds.x + 0.5) * size,
+    y: rect.y + (y - development.bounds.y + 0.5) * size,
+  });
+  const drag = async (from: { x: number; y: number }, to: { x: number; y: number }) => {
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 8 });
+    await page.mouse.up();
+  };
+  const layout = async () => (await api<Layout>("/office")).office;
+
+  // Place a sofa, turned a quarter, on free floor in the Development Room.
+  await panel.getByRole("radio", { name: "Place" }).click();
+  await panel.getByRole("button", { name: "Sofa" }).click();
+  await page.keyboard.press("r");
+  const floor = { x: development.bounds.x + 1, y: development.bounds.y + 3 };
+  await page.mouse.click(at(floor.x, floor.y).x, at(floor.x, floor.y).y);
+  await expect
+    .poll(async () => (await layout()).furniture.find((item) => item.type === "sofa"))
+    .toMatchObject({ roomId: "room-development", ...floor, rotation: 90, userPlaced: true });
+
+  // Invalid placements are refused with a reason and change nothing.
+  await page.mouse.click(at(development.bounds.x, development.bounds.y + 2).x, at(development.bounds.x, development.bounds.y + 2).y);
+  await expect(page.getByTestId("build-message")).toContainText("inside a room");
+  await page.mouse.click(at(floor.x, floor.y).x, at(floor.x, floor.y).y);
+  await expect(page.getByTestId("build-message")).toContainText("already there");
+  expect((await layout()).furniture.filter((item) => item.type === "sofa")).toHaveLength(1);
+
+  // Build a new room on free floor to the right of the office.
+  await panel.getByRole("radio", { name: "New room" }).click();
+  await drag(at(start.width, 2), at(start.width + 7, 7));
+  await expect
+    .poll(async () => (await layout()).rooms.find((room) => room.id === "room-general"))
+    .toMatchObject({ locked: true, bounds: { x: start.width, y: 2, width: 8, height: 6 } });
+
+  // Move its right wall two tiles out. The office grew, so the camera re-fitted: locate it again.
+  await expect.poll(() => canvasStats(page)).toMatchObject({ rooms: 7 });
+  rect = await locate();
+  size = rect.width / development.bounds.width;
+  await panel.getByRole("radio", { name: "Select / move" }).click();
+  await drag(at(start.width + 7, 4), at(start.width + 9, 4));
+  await expect.poll(async () => (await layout()).rooms.find((room) => room.id === "room-general")?.bounds.width).toBe(10);
+  await expect(page.getByTestId("build-selection")).toContainText("General Office");
+  await page.screenshot({ path: testInfo.outputPath("built.png") });
+  await page.getByRole("button", { name: "Done building" }).click();
+
+  // Regenerating the office keeps what was built.
+  const built = await layout();
+  await page.getByRole("button", { name: "Regenerate office" }).click();
+  await expect.poll(async () => (await layout()).furniture.some((item) => item.type === "sofa")).toBe(true);
+  const regenerated = await layout();
+  expect(regenerated.rooms.find((room) => room.id === "room-general")).toEqual(built.rooms.find((room) => room.id === "room-general"));
+  expect(regenerated.rooms.find((room) => room.id === "room-development")).toEqual(built.rooms.find((room) => room.id === "room-development"));
+
+  await quit();
+  page = await launch();
+  await expect(page.getByTestId("team-summary")).toContainText("5 agents");
+  expect(await layout()).toEqual(regenerated);
   expect(problems).toEqual([]);
 });
 

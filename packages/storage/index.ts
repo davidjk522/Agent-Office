@@ -13,7 +13,7 @@ import {
 } from "@agent-office/shared";
 import type { EngineStorage, RuntimeRecords } from "@agent-office/core";
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -203,13 +203,13 @@ export class OfficeStore implements EngineStorage {
       });
 
       this.db
-        .prepare("INSERT INTO offices (id, name, width, height, layout_version, saved_at) VALUES (?, ?, ?, ?, ?, ?)")
-        .run(office.id, office.name, office.width, office.height, office.layoutVersion, savedAt);
+        .prepare("INSERT INTO offices (id, name, width, height, layout_version, saved_at, assignments) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .run(office.id, office.name, office.width, office.height, office.layoutVersion, savedAt, JSON.stringify(office.assignments ?? {}));
 
       const insertRoom = this.db.prepare(
         `INSERT INTO rooms (office_id, id, sort_order, name, category, x, y, width, height, door_x, door_y,
-           locked, assigned_agent_ids)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           locked, assigned_agent_ids, user_modified)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       office.rooms.forEach((room, index) => {
         insertRoom.run(
@@ -226,6 +226,7 @@ export class OfficeStore implements EngineStorage {
           room.door.y,
           room.locked ? 1 : 0,
           JSON.stringify(room.assignedAgentIds),
+          room.userModified ? 1 : 0,
         );
       });
 
@@ -250,8 +251,8 @@ export class OfficeStore implements EngineStorage {
       });
 
       const insertFurniture = this.db.prepare(
-        `INSERT INTO furniture (office_id, id, sort_order, room_id, type, x, y, width, height, solid)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO furniture (office_id, id, sort_order, room_id, type, x, y, width, height, solid, rotation, user_placed)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       office.furniture.forEach((item, index) => {
         insertFurniture.run(
@@ -265,6 +266,8 @@ export class OfficeStore implements EngineStorage {
           item.width,
           item.height,
           item.solid ? 1 : 0,
+          item.rotation ?? 0,
+          item.userPlaced ? 1 : 0,
         );
       });
 
@@ -315,21 +318,26 @@ export class OfficeStore implements EngineStorage {
       }),
     );
 
-    const office = {
+    const assignments = json(officeRow.assignments ?? "{}") as Record<string, unknown>;
+    const office = compact({
+      assignments: Object.keys(assignments).length > 0 ? assignments : undefined,
       id: officeId,
       name: officeRow.name,
       width: officeRow.width,
       height: officeRow.height,
       layoutVersion: officeRow.layout_version,
-      rooms: rows("rooms", "WHERE office_id = ?").map((row) => ({
-        id: row.id,
-        name: row.name,
-        category: row.category,
-        bounds: { x: row.x, y: row.y, width: row.width, height: row.height },
-        assignedAgentIds: json(row.assigned_agent_ids),
-        door: { x: row.door_x, y: row.door_y },
-        locked: row.locked === 1,
-      })),
+      rooms: rows("rooms", "WHERE office_id = ?").map((row) =>
+        compact({
+          id: row.id,
+          name: row.name,
+          category: row.category,
+          bounds: { x: row.x, y: row.y, width: row.width, height: row.height },
+          assignedAgentIds: json(row.assigned_agent_ids),
+          door: { x: row.door_x, y: row.door_y },
+          locked: row.locked === 1,
+          userModified: row.user_modified === 1 ? true : undefined,
+        }),
+      ),
       desks: rows("desks", "WHERE office_id = ?").map((row) =>
         compact({
           id: row.id,
@@ -342,17 +350,21 @@ export class OfficeStore implements EngineStorage {
           agentId: optionalText(row.agent_id),
         }),
       ),
-      furniture: rows("furniture", "WHERE office_id = ?").map((row) => ({
-        id: row.id,
-        roomId: row.room_id,
-        type: row.type,
-        x: row.x,
-        y: row.y,
-        width: row.width,
-        height: row.height,
-        solid: row.solid === 1,
-      })),
-    };
+      furniture: rows("furniture", "WHERE office_id = ?").map((row) =>
+        compact({
+          id: row.id,
+          roomId: row.room_id,
+          type: row.type,
+          x: row.x,
+          y: row.y,
+          width: row.width,
+          height: row.height,
+          solid: row.solid === 1,
+          rotation: typeof row.rotation === "number" && row.rotation !== 0 ? row.rotation : undefined,
+          userPlaced: row.user_placed === 1 ? true : undefined,
+        }),
+      ),
+    });
 
     const characters = rows("character_states").map((row) =>
       compact({
@@ -548,10 +560,18 @@ export class OfficeStore implements EngineStorage {
   }
 
   private migrate(): void {
-    const columns = this.db.prepare("PRAGMA table_info(agents)").all() as Row[];
-    if (!columns.some((column) => column.name === "discovered")) {
-      this.db.exec("ALTER TABLE agents ADD COLUMN discovered INTEGER NOT NULL DEFAULT 0");
-    }
+    // Columns added after the first release. New databases get them here too.
+    const addColumn = (table: string, column: string, definition: string) => {
+      const columns = this.db.prepare(`PRAGMA table_info(${table})`).all() as Row[];
+      if (!columns.some((existing) => existing.name === column)) {
+        this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+      }
+    };
+    addColumn("agents", "discovered", "INTEGER NOT NULL DEFAULT 0");
+    addColumn("furniture", "rotation", "INTEGER NOT NULL DEFAULT 0");
+    addColumn("furniture", "user_placed", "INTEGER NOT NULL DEFAULT 0");
+    addColumn("rooms", "user_modified", "INTEGER NOT NULL DEFAULT 0");
+    addColumn("offices", "assignments", "TEXT NOT NULL DEFAULT '{}'");
     this.db
       .prepare("INSERT INTO meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
       .run(String(SCHEMA_VERSION));

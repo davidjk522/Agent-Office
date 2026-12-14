@@ -2,8 +2,11 @@ import { z } from "zod";
 import {
   AgentInputSchema,
   DEFAULT_SETTINGS,
+  BoundsSchema,
   EventQuerySchema,
+  FurnitureSchema,
   FurnitureTypeSchema,
+  RoomCategorySchema,
   MAX_AGENTS,
   SettingsSchema,
   type Agent,
@@ -23,7 +26,20 @@ import { validateAgentRelationships } from "./agents/validateAgents";
 import { interactionOf } from "./events/interactions";
 import { sanitizePayload } from "./events/redact";
 import { hasErrors, type Issue } from "./issues";
-import { moveRoom, setFurnitureType, type EditResult } from "./office/editOffice";
+import {
+  assignAgentToRoom,
+  createRoom,
+  moveFurniture,
+  moveRoom,
+  placeFurniture,
+  removeFurniture,
+  removeRoom,
+  resizeRoom,
+  rotateFurniture,
+  setFurnitureType,
+  setRoomCategory,
+  type EditResult,
+} from "./office/editOffice";
 import { generateOffice } from "./office/generateOffice";
 import { computeStats, type StatsReport } from "./stats";
 import type { EngineStorage } from "./storage";
@@ -49,6 +65,23 @@ export const EngineCommandSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("setRoomLocked"), roomId: z.string(), locked: z.boolean() }),
   z.object({ type: z.literal("moveRoom"), roomId: z.string(), x: z.number().int(), y: z.number().int() }),
   z.object({ type: z.literal("setFurnitureType"), furnitureId: z.string(), furnitureType: FurnitureTypeSchema }),
+  z.object({
+    type: z.literal("placeFurniture"),
+    furnitureType: FurnitureTypeSchema,
+    x: z.number().int(),
+    y: z.number().int(),
+    rotation: FurnitureSchema.shape.rotation,
+  }),
+  z.object({ type: z.literal("moveFurniture"), furnitureId: z.string(), x: z.number().int(), y: z.number().int() }),
+  z.object({ type: z.literal("rotateFurniture"), furnitureId: z.string() }),
+  z.object({ type: z.literal("removeFurniture"), furnitureId: z.string() }),
+  z.object({ type: z.literal("createRoom"), category: RoomCategorySchema, bounds: BoundsSchema }),
+  z.object({ type: z.literal("resizeRoom"), roomId: z.string(), bounds: BoundsSchema }),
+  z.object({ type: z.literal("setRoomCategory"), roomId: z.string(), category: RoomCategorySchema }),
+  z.object({ type: z.literal("removeRoom"), roomId: z.string() }),
+  z.object({ type: z.literal("assignAgentRoom"), agentId: z.string(), roomId: z.string() }),
+  /** Discards every manual change and lays the office out from scratch. */
+  z.object({ type: z.literal("resetLayout") }),
   z.object({ type: z.literal("updateSettings"), settings: SettingsSchema.partial() }),
   z.object({ type: z.literal("clearEvents") }),
 ]);
@@ -189,6 +222,40 @@ export class OfficeEngine {
         return this.office ? this.applyEdit(moveRoom(this.office, this.agents, command.roomId, command.x, command.y)) : OK;
       case "setFurnitureType":
         return this.office ? this.applyEdit(setFurnitureType(this.office, command.furnitureId, command.furnitureType)) : OK;
+      case "resetLayout":
+        return this.commit(this.agents, "reset");
+      case "placeFurniture":
+      case "moveFurniture":
+      case "rotateFurniture":
+      case "removeFurniture":
+      case "createRoom":
+      case "resizeRoom":
+      case "setRoomCategory":
+      case "removeRoom":
+      case "assignAgentRoom": {
+        const { office, agents } = this;
+        if (!office) return { ok: false, errors: ["There is no office yet. Import a team first."] };
+        switch (command.type) {
+          case "placeFurniture":
+            return this.applyEdit(placeFurniture(office, agents, command.furnitureType, command.x, command.y, command.rotation));
+          case "moveFurniture":
+            return this.applyEdit(moveFurniture(office, agents, command.furnitureId, command.x, command.y));
+          case "rotateFurniture":
+            return this.applyEdit(rotateFurniture(office, agents, command.furnitureId));
+          case "removeFurniture":
+            return this.applyEdit(removeFurniture(office, agents, command.furnitureId));
+          case "createRoom":
+            return this.applyEdit(createRoom(office, agents, command.category, command.bounds));
+          case "resizeRoom":
+            return this.applyEdit(resizeRoom(office, agents, command.roomId, command.bounds));
+          case "setRoomCategory":
+            return this.applyEdit(setRoomCategory(office, agents, command.roomId, command.category));
+          case "removeRoom":
+            return this.applyEdit(removeRoom(office, agents, command.roomId));
+          case "assignAgentRoom":
+            return this.applyEdit(assignAgentToRoom(office, agents, command.agentId, command.roomId));
+        }
+      }
       case "updateSettings": {
         this.settings = { ...this.settings, ...command.settings };
         this.guard(() => this.storage.saveSettings(this.settings));
@@ -330,13 +397,18 @@ export class OfficeEngine {
     return this.commit(next, "incremental");
   }
 
-  private commit(agents: Agent[], mode: "incremental" | "fresh"): ActionResult {
+  private commit(agents: Agent[], mode: "incremental" | "fresh" | "reset"): ActionResult {
     const issues = validateAgentRelationships(agents);
     if (hasErrors(issues)) return fail(issues);
 
     let result;
     try {
-      result = generateOffice(agents, { mode, ...(this.office ? { previous: this.office } : {}) });
+      result =
+        mode === "reset" || !this.office
+          ? generateOffice(agents, this.office ? { officeId: this.office.id, officeName: this.office.name } : {})
+          : generateOffice(agents, { mode, previous: this.office });
+      // A reset still moves the layout version forward, so every view notices the change.
+      if (mode === "reset" && this.office) result.office.layoutVersion = this.office.layoutVersion + 1;
     } catch (error) {
       return { ok: false, errors: [describe(error)] };
     }
@@ -357,6 +429,7 @@ export class OfficeEngine {
 
   private applyEdit(result: EditResult): ActionResult {
     if (!result.ok) return { ok: false, errors: [result.error] };
+    if (result.office === this.office) return OK;
     this.office = result.office;
     // Characters rest at their desks, which may just have moved.
     const seats = new Map(result.office.desks.flatMap((desk) => (desk.agentId ? [[desk.agentId, desk.seat] as const] : [])));

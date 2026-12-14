@@ -584,6 +584,32 @@ button.link {
   width: auto;
 }
 
+.build-panel {
+  padding: 10px;
+  border: 2px solid var(--line);
+  background: #272334;
+}
+
+.build-panel .segmented {
+  flex-wrap: wrap;
+}
+
+.catalog-row {
+  display: grid;
+  gap: 3px;
+  font-size: 12px;
+}
+
+.catalog-row button.selected {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.build-panel .selection {
+  padding: 8px;
+  border: 2px solid var(--accent);
+}
+
 .segmented {
   display: flex;
 }

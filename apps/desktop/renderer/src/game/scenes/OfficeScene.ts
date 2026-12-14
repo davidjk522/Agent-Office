@@ -67,8 +67,8 @@ export class OfficeScene extends Container {
       const sprite = new Sprite(atlas.furniture(item.type, item.width, item.height));
       sprite.anchor.set(0, 1);
       sprite.position.set(item.x * T, (item.y + item.height) * T);
-      // A chair sits just behind whoever occupies its tile.
-      sprite.zIndex = sprite.y - (item.type === "chair" ? 1 : 0);
+      // A rug lies on the floor under everything; a chair sits just behind whoever occupies its tile.
+      sprite.zIndex = item.type === "rug" ? -1 : sprite.y - (item.type === "chair" ? 1 : 0);
       this.entities.addChild(sprite);
     }
   }

@@ -240,6 +240,60 @@ const FURNITURE: Record<FurnitureType, { extra: number; paint(paint: Paint, widt
       paint("#a9b1b8", 5, 19, 6, 1);
     },
   },
+  sofa: {
+    extra: 6,
+    // Drawn for either orientation: the backrest runs along the top edge.
+    paint(paint, width, height) {
+      paint("#7a3f52", 0, 0, width, height);
+      paint("#9a5169", 1, 1, width - 2, 7);
+      paint("#b8657f", 1, 1, width - 2, 1);
+      paint("#a85a73", 2, 8, width - 4, height - 11);
+      if (width > T) paint("#7a3f52", Math.floor(width / 2), 8, 1, height - 11);
+      paint("#8a4860", 0, 6, 2, height - 8);
+      paint("#8a4860", width - 2, 6, 2, height - 8);
+      paint("#5c2f3e", 0, height - 3, width, 3);
+    },
+  },
+  computer: {
+    extra: 8,
+    paint(paint) {
+      paint("#6f4628", 0, 14, T, 10);
+      paint("#8a5a33", 0, 14, T, 2);
+      paint("#2a2e3d", 2, 1, 12, 10);
+      paint("#1b2b3a", 3, 2, 10, 8);
+      paint("#5dff8a", 4, 3, 5, 1);
+      paint("#8fd3ff", 4, 5, 7, 1);
+      paint("#8fd3ff", 4, 7, 4, 1);
+      paint("#2a2e3d", 7, 11, 2, 2);
+      paint("#3a3f52", 4, 13, 8, 1);
+      paint("#d7d2c4", 3, 16, 8, 3);
+      paint("#b9b3a5", 12, 16, 2, 3);
+    },
+  },
+  lamp: {
+    extra: 12,
+    paint(paint) {
+      paint("#f6e2a0", 4, 0, 8, 2);
+      paint("#f2c14e", 3, 2, 10, 6);
+      paint("#fff3c4", 5, 3, 6, 3);
+      paint("#6b6b76", 7, 8, 2, 16);
+      paint("#4d4d57", 4, 24, 8, 3);
+      paint("#3a3a42", 4, 26, 8, 1);
+    },
+  },
+  rug: {
+    extra: 0,
+    paint(paint, width, height) {
+      paint("#b5653a", 1, 1, width - 2, height - 2);
+      paint("#d98a5a", 3, 3, width - 6, height - 6);
+      paint("#f2c14e", 5, 5, width - 10, height - 10);
+      paint("#d98a5a", 7, 7, width - 14, height - 14);
+      for (let x = 2; x < width - 2; x += 3) {
+        paint("#8f4c2a", x, 0, 1, 1);
+        paint("#8f4c2a", x, height - 1, 1, 1);
+      }
+    },
+  },
 };
 
 function paintCharacter(paint: Paint, look: CharacterLook, direction: Direction, frame: 0 | 1 | 2): void {

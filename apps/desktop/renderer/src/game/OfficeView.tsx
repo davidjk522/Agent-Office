@@ -1,7 +1,8 @@
 import { useEffect, useRef } from "react";
-import { moveRoom, type CharacterView } from "@agent-office/core";
+import type { CharacterView } from "@agent-office/core";
 import { useOfficeStore } from "../store/officeStore";
 import { createPlaceholderAtlas } from "./assets/placeholderAtlas";
+import { createBuildHandler } from "./build";
 import { activeLinks, type Link } from "./links";
 import { OfficeCanvas, type OfficeCanvasStats } from "./OfficeCanvas";
 import { replay, type ReplayStatus } from "./replay";
@@ -56,16 +57,7 @@ export function OfficeView({ rightInset }: { rightInset: number }) {
         else simulation.update(deltaMs);
         return simulation.views();
       },
-      canMoveRoom: (roomId, x, y) => {
-        const { office, agents } = useOfficeStore.getState();
-        return office !== null && moveRoom(office, agents, roomId, x, y).ok;
-      },
-      onMoveRoom: (roomId, x, y) => {
-        const store = useOfficeStore.getState();
-        void store.run({ type: "moveRoom", roomId, x, y }).then((result) => {
-          if (!result.ok) useOfficeStore.setState({ notice: result.errors.join(" ") });
-        });
-      },
+      build: createBuildHandler((bounds, valid) => canvasRef.current?.showGhost(bounds, valid)),
       links: () => activeLinks.active(),
     }).then((canvas) => {
       if (disposed) {
@@ -76,8 +68,8 @@ export function OfficeView({ rightInset }: { rightInset: number }) {
       canvas.setRightInset(insetRef.current);
 
       const sync = () => {
-        const { office, agents, selectedAgentIds, showLinks, showHierarchy, editLayout } = useOfficeStore.getState();
-        canvas.setEditMode(editLayout);
+        const { office, agents, selectedAgentIds, showLinks, showHierarchy, build } = useOfficeStore.getState();
+        canvas.setBuildMode(build.active);
         canvas.setOverlay({ links: showLinks, hierarchy: showHierarchy });
         canvas.setOffice(office);
         canvas.setAgents(agents);
