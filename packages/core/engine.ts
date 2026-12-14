@@ -19,6 +19,7 @@ import {
 import { buildAgent, parseAgentConfig, parseAgentInput, removeAgent } from "./agents/agentConfig";
 import { nextStatus } from "./agents/agentState";
 import { validateAgentRelationships } from "./agents/validateAgents";
+import { interactionOf } from "./events/interactions";
 import { sanitizePayload } from "./events/redact";
 import { hasErrors, type Issue } from "./issues";
 import { generateOffice } from "./office/generateOffice";
@@ -226,7 +227,7 @@ export class OfficeEngine {
     if (agent) {
       this.trackSession(event, agent);
       this.trackTask(event, agent);
-      this.trackConnections(event, agent);
+      this.trackConnections(event);
       this.applyStatus(event, agent);
     } else if (event.type === "task.created" || event.type === "task.started") {
       this.trackTask(event, undefined);
@@ -481,25 +482,11 @@ export class OfficeEngine {
     }
   }
 
-  private trackConnections(event: AgentEvent, agent: Agent): void {
-    const p = event.payload;
-    const at = event.timestamp;
-    if (event.type === "agent.spawned") {
-      const parent = text(p.parentAgentId);
-      if (parent) this.touchConnection("delegates", parent, agent.id, at);
-    } else if (event.type === "task.started") {
-      const delegator = text(p.delegatedBy);
-      if (delegator) this.touchConnection("delegates", delegator, agent.id, at);
-    } else if (event.type === "agent.message.sent") {
-      const many = Array.isArray(p.toAgentIds) ? p.toAgentIds.filter((id): id is string => typeof id === "string") : [];
-      const single = text(p.toAgentId);
-      for (const to of single ? [single] : many) {
-        this.touchConnection(single && p.kind === "delegation" ? "delegates" : "communicates", agent.id, to, at);
-      }
-    } else if (event.type === "agent.message.received") {
-      const from = text(p.fromAgentId);
-      if (from) this.touchConnection("communicates", from, agent.id, at);
-    }
+  private trackConnections(event: AgentEvent): void {
+    const interaction = interactionOf(event);
+    if (!interaction) return;
+    const type = interaction.kind === "delegates" ? "delegates" : "communicates";
+    for (const to of interaction.to) this.touchConnection(type, interaction.from, to, event.timestamp);
   }
 
   private touchConnection(type: AgentConnection["type"], from: string, to: string, at: number): void {

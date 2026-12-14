@@ -10,6 +10,7 @@ import {
   redactText,
   sanitizePayload,
 } from "@agent-office/core";
+import { interactionOf } from "@agent-office/core";
 import type { AgentEvent } from "@agent-office/shared";
 import { loadSampleConfig, NOW, sampleTeam } from "./helpers";
 
@@ -268,6 +269,35 @@ describe("describeEvent", () => {
     ["task.completed", {}, "Completed task"],
   ] as const)("%s %j -> %s", (type, payload, expected) => {
     expect(describeEvent(event(type, payload), nameOf)).toBe(expected);
+  });
+});
+
+describe("interactionOf", () => {
+  const event = (type: AgentEvent["type"], agentId: string | undefined, payload: Record<string, unknown>): AgentEvent => ({
+    id: "e",
+    source: "custom",
+    sourceSessionId: "s",
+    ...(agentId ? { agentId } : {}),
+    type,
+    timestamp: NOW,
+    payload,
+    confidence: "observed",
+  });
+
+  it("reads delegation, messages and meetings out of events", () => {
+    expect(interactionOf(event("agent.spawned", "sub", { parentAgentId: "main" }))).toEqual({ from: "main", to: ["sub"], kind: "delegates" });
+    expect(interactionOf(event("task.started", "coder", { delegatedBy: "lead" }))).toEqual({ from: "lead", to: ["coder"], kind: "delegates" });
+    expect(interactionOf(event("agent.message.sent", "a", { toAgentId: "b", kind: "delegation" }))?.kind).toBe("delegates");
+    expect(interactionOf(event("agent.message.sent", "a", { toAgentId: "b" }))?.kind).toBe("communicates");
+    expect(interactionOf(event("agent.message.sent", "a", { toAgentIds: ["a", "b", "c"] }))).toEqual({ from: "a", to: ["b", "c"], kind: "meeting" });
+    expect(interactionOf(event("agent.message.received", "b", { fromAgentId: "a" }))).toEqual({ from: "a", to: ["b"], kind: "communicates" });
+  });
+
+  it("finds nothing in ordinary, self-directed or unattributed events", () => {
+    expect(interactionOf(event("tool.started", "a", { toolName: "Read" }))).toBeNull();
+    expect(interactionOf(event("task.started", "a", {}))).toBeNull();
+    expect(interactionOf(event("agent.message.sent", "a", { toAgentId: "a" }))).toBeNull();
+    expect(interactionOf(event("agent.message.sent", undefined, { toAgentId: "b" }))).toBeNull();
   });
 });
 

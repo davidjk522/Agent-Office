@@ -3,8 +3,19 @@ import type { CharacterView } from "@agent-office/core";
 import { TILE_SIZE, type Agent, type Office, type Room } from "@agent-office/shared";
 import type { SpriteAtlas } from "../assets/atlas";
 import { CharacterSprite } from "../entities/CharacterSprite";
+import { LINK_TTL_MS, type Link } from "../links";
 
 const T = TILE_SIZE;
+
+/** Runtime links are bright and animated; the organizational hierarchy is a thin grey line. */
+export const LINK_COLORS: Record<Link["type"], number> = {
+  delegates: 0xffe066,
+  communicates: 0x5fd0e6,
+  collaborates: 0x7ee08a,
+};
+const HIERARCHY_COLOR = 0xb9b2c7;
+const DASH = 5;
+const GAP = 4;
 
 /**
  * The display tree of one office layout. Layers, bottom to top: floors, walls, depth-sorted
@@ -88,6 +99,53 @@ export class OfficeScene extends Container {
       if (!sprite) continue;
       sprite.visible = true;
       sprite.applyView(view, timeMs);
+    }
+  }
+
+  /**
+   * Redraws the relationship overlay. Runtime links run between the characters where they are
+   * now and fade out; the hierarchy connects desks and does not move.
+   */
+  drawOverlay(links: readonly Link[], hierarchy: readonly Agent[] | null, nowMs: number): void {
+    const g = this.overlay;
+    g.clear();
+
+    if (hierarchy) {
+      const seats = new Map(this.office.desks.flatMap((desk) => (desk.agentId ? [[desk.agentId, desk.seat] as const] : [])));
+      let drawn = false;
+      for (const agent of hierarchy) {
+        const from = agent.parentAgentId === undefined ? undefined : seats.get(agent.parentAgentId);
+        const to = seats.get(agent.id);
+        if (!from || !to) continue;
+        g.moveTo(from.x * T + T / 2, from.y * T + T / 2).lineTo(to.x * T + T / 2, to.y * T + T / 2);
+        g.rect(to.x * T + T / 2 - 1.5, to.y * T + T / 2 - 1.5, 3, 3);
+        drawn = true;
+      }
+      if (drawn) g.stroke({ width: 1, color: HIERARCHY_COLOR, alpha: 0.75 });
+    }
+
+    for (const link of links) {
+      const from = this.characters.get(link.from);
+      const to = this.characters.get(link.to);
+      if (!from || !to || !from.visible || !to.visible) continue;
+      const ax = from.x;
+      const ay = from.y - 12;
+      const bx = to.x;
+      const by = to.y - 12;
+      const length = Math.hypot(bx - ax, by - ay);
+      if (length < 4) continue;
+      const ux = (bx - ax) / length;
+      const uy = (by - ay) / length;
+      // The dashes travel from the sender to the receiver.
+      for (let start = ((nowMs / 30) % (DASH + GAP)) - DASH; start < length; start += DASH + GAP) {
+        const a = Math.max(0, start);
+        const b = Math.min(length, start + DASH);
+        if (b <= a) continue;
+        g.moveTo(ax + ux * a, ay + uy * a).lineTo(ax + ux * b, ay + uy * b);
+      }
+      g.rect(bx - 2, by - 2, 4, 4);
+      const age = (nowMs - link.startedAt) / LINK_TTL_MS;
+      g.stroke({ width: 2, color: LINK_COLORS[link.type], alpha: Math.max(0, Math.min(1, (1 - age) * 2)) });
     }
   }
 

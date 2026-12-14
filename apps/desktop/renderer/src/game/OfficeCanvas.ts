@@ -3,6 +3,7 @@ import { Application, Container, type FederatedPointerEvent } from "pixi.js";
 import type { CharacterView } from "@agent-office/core";
 import type { Agent, Office } from "@agent-office/shared";
 import type { SpriteAtlas } from "./assets/atlas";
+import type { Link } from "./links";
 import { OfficeScene } from "./scenes/OfficeScene";
 
 export type OfficeCanvasOptions = {
@@ -11,6 +12,8 @@ export type OfficeCanvasOptions = {
   onSelectAgent(agentId: string | null): void;
   /** Advances the simulation by `deltaMs` and returns where every character is now. */
   frame(deltaMs: number): readonly CharacterView[];
+  /** Runtime interactions to draw this frame. */
+  links(): readonly Link[];
 };
 
 export type OfficeCanvasStats = { rooms: number; furniture: number; characters: number; zoom: number; fps: number };
@@ -32,6 +35,8 @@ export class OfficeCanvas {
   private agents: readonly Agent[] = [];
   private selectedId: string | null = null;
   private rightInset = 0;
+  private showLinks = true;
+  private showHierarchy = false;
   private sceneSize = "";
   private drag: { pointerId: number; x: number; y: number; moved: boolean } | null = null;
   private suppressTap = false;
@@ -87,6 +92,11 @@ export class OfficeCanvas {
     this.scene?.characters.get(this.selectedId ?? "")?.setSelected(false);
     this.selectedId = agentId;
     this.scene?.characters.get(agentId ?? "")?.setSelected(true);
+  }
+
+  setOverlay(options: { links: boolean; hierarchy: boolean }): void {
+    this.showLinks = options.links;
+    this.showHierarchy = options.hierarchy;
   }
 
   /** Width in CSS pixels covered by UI on the right; the camera centers on what remains. */
@@ -157,7 +167,9 @@ export class OfficeCanvas {
     const tick = () => {
       // The simulation keeps running without a scene, so characters are in place when one appears.
       const views = this.options.frame(Math.min(app.ticker.deltaMS, MAX_FRAME_MS));
-      this.scene?.applyViews(views, performance.now());
+      const now = performance.now();
+      this.scene?.applyViews(views, now);
+      this.scene?.drawOverlay(this.showLinks ? this.options.links() : [], this.showHierarchy ? this.agents : null, now);
     };
     app.ticker.add(tick);
     this.disposers.push(() => app.ticker.remove(tick));

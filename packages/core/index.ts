@@ -11,6 +11,7 @@ export * from "./behavior/simulation";
 export * from "./events/deduplicator";
 export * from "./events/describeEvent";
 export * from "./events/gateway";
+export * from "./events/interactions";
 export * from "./events/mockGenerator";
 export * from "./events/redact";
 export * from "./events/tools";

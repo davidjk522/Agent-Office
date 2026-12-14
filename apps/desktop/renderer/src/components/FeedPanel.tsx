@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { describeEvent } from "@agent-office/core";
 import { AGENT_EVENT_TYPES, type Agent, type AgentEvent } from "@agent-office/shared";
 import { useOfficeStore } from "../store/officeStore";
+import { CollaborationView } from "./CollaborationView";
 
 const UNATTRIBUTED = "__unattributed__";
 const VISIBLE_ROWS = 300;
@@ -48,6 +49,29 @@ export function EventRow({ event, nameOf }: { event: AgentEvent; nameOf: (agentI
 
 /** The Activity Feed: incoming events, newest first, filtered by agent and event type. */
 export function FeedPanel() {
+  const [view, setView] = useState<"events" | "collaboration">("events");
+  return (
+    <div className="stack">
+      <div className="segmented" role="tablist" aria-label="Feed view">
+        <button type="button" role="tab" aria-selected={view === "events"} className={view === "events" ? "active" : ""} onClick={() => setView("events")}>
+          All events
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={view === "collaboration"}
+          className={view === "collaboration" ? "active" : ""}
+          onClick={() => setView("collaboration")}
+        >
+          Collaboration
+        </button>
+      </div>
+      {view === "events" ? <EventsView /> : <CollaborationView />}
+    </div>
+  );
+}
+
+function EventsView() {
   const events = useOfficeStore((state) => state.events);
   const agents = useOfficeStore((state) => state.agents);
   const [agentFilter, setAgentFilter] = useState("");

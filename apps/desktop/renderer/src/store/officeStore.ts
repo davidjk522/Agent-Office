@@ -18,6 +18,7 @@ import type {
   ServerStatus,
   StateUpdate,
 } from "../../../electron/ipc/channels";
+import { activeLinks } from "../game/links";
 import { simulation } from "../game/simulation";
 
 declare global {
@@ -46,6 +47,10 @@ type OfficeState = {
   /** When each recent event reached the simulation; used to measure display latency. */
   appliedAt: Map<string, number>;
   selectedAgentId: string | null;
+  /** Draw runtime interactions (delegation, messages, collaboration) between characters. */
+  showLinks: boolean;
+  /** Draw the organizational hierarchy between desks. */
+  showHierarchy: boolean;
   mockRunning: boolean;
   server: ServerStatus | null;
   /** A message for the user about something that went wrong outside their control. */
@@ -64,8 +69,16 @@ const describe = (error: unknown) => (error instanceof Error ? error.message : S
 export const useOfficeStore = create<OfficeState>((set, get) => {
   const applyState = (update: StateUpdate | EngineState) => {
     const office = "office" in update && update.office !== undefined ? update.office : get().office;
-    const { selectedAgentId } = get();
+    const { selectedAgentId, connections: previous, hydrated } = get();
     simulation.sync(office, update.agents);
+    if (hydrated) {
+      // A connection that just saw another interaction is shown as a live link.
+      const before = new Map(previous.map((connection) => [connection.id, connection.interactionCount ?? 0]));
+      for (const connection of update.connections) {
+        if (connection.type === "reports_to" || (connection.interactionCount ?? 0) <= (before.get(connection.id) ?? 0)) continue;
+        activeLinks.add(connection.fromAgentId, connection.toAgentId, connection.type);
+      }
+    }
     set({
       agents: update.agents,
       office,
@@ -103,6 +116,8 @@ export const useOfficeStore = create<OfficeState>((set, get) => {
     events: [],
     appliedAt: new Map(),
     selectedAgentId: null,
+    showLinks: true,
+    showHierarchy: false,
     mockRunning: false,
     server: null,
     notice: null,

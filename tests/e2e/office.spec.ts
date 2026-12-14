@@ -94,7 +94,7 @@ test("imports a team, generates the office and restores it after a restart", asy
   expect(problems).toEqual([]);
 });
 
-test("characters react to simulated events and the feed records them", async () => {
+test("characters react to simulated events and the feed records them", async ({}, testInfo) => {
   const page = await launch();
   await page.getByRole("button", { name: "Sample team", exact: true }).click();
   await expect(page.getByTestId("team-summary")).toHaveText("5 agents · 6 rooms");
@@ -119,6 +119,11 @@ test("characters react to simulated events and the feed records them", async () 
   await page.locator('li[data-agent-id="orchestrator"] .agent-main').click();
   await trigger("Delegate");
   await expect.poll(() => character("orchestrator")).toMatchObject({ action: "walking", moving: true });
+  const links = await page.evaluate(() => window.__agentOfficeDebug?.links() ?? []);
+  expect(links).toMatchObject([{ from: "orchestrator", type: "delegates" }]);
+  await page.getByRole("button", { name: "Hierarchy" }).click();
+  await expect(page.getByRole("button", { name: "Hierarchy" })).toHaveAttribute("aria-pressed", "true");
+  await page.screenshot({ path: testInfo.outputPath("delegation.png") });
 
   await page.getByRole("tab", { name: "Feed" }).click();
   const rows = page.locator("[data-testid=event-list] li");
@@ -130,6 +135,11 @@ test("characters react to simulated events and the feed records them", async () 
   await page.getByLabel("Filter by agent").selectOption("orchestrator");
   await expect(rows).toHaveCount(1);
   await page.getByLabel("Filter by agent").selectOption("");
+
+  await page.getByRole("tab", { name: "Collaboration" }).click();
+  await expect(page.locator("[data-testid=collaboration-timeline] li")).toContainText(["Orchestrator delegated to"]);
+  await expect(page.getByTestId("collaboration")).toContainText("delegates to");
+  await page.getByRole("tab", { name: "All events" }).click();
 
   await page.getByRole("tab", { name: "Setup" }).click();
   await page.getByRole("button", { name: "Start mock activity" }).click();
