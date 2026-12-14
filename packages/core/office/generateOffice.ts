@@ -1,5 +1,6 @@
 import {
   CORRIDOR_WIDTH,
+  MAX_DESKS_PER_ROOM,
   OFFICE_MARGIN,
   ROOM_CATEGORIES,
   ROOM_NAMES,
@@ -64,7 +65,48 @@ type Draft = {
 
 const EMPTY_OFFICE = { width: 16, height: 10 };
 
-const roomIdFor = (category: RoomCategory) => `room-${category}`;
+/** The first room of a category is `room-<category>`; further ones get a number. */
+const roomIdFor = (category: RoomCategory, index = 1) => (index === 1 ? `room-${category}` : `room-${category}-${index}`);
+const roomIndexOf = (roomId: string, category: RoomCategory) => Number(roomId.slice(`room-${category}-`.length)) || 1;
+const roomNameFor = (category: RoomCategory, index: number) => (index === 1 ? ROOM_NAMES[category] : `${ROOM_NAMES[category]} ${index}`);
+
+type RoomGroup = { id: string; index: number; room?: Room; agentIds: string[]; deskCount: number };
+
+/**
+ * Decides which room of a category each agent sits in. Agents stay in the room they are in,
+ * newcomers take free desks first, then rooms that can still grow, and only then a new room.
+ */
+function assignRooms(category: RoomCategory, agentIds: readonly string[], rooms: readonly Room[], previous?: Office): RoomGroup[] {
+  const wanted = new Set(agentIds);
+  const groups: RoomGroup[] = rooms
+    .map((room) => ({
+      id: room.id,
+      index: roomIndexOf(room.id, category),
+      room,
+      agentIds: room.assignedAgentIds.filter((id) => wanted.has(id)),
+      deskCount: previous?.desks.filter((desk) => desk.roomId === room.id).length ?? 0,
+    }))
+    .sort((a, b) => a.index - b.index);
+
+  const seated = new Set(groups.flatMap((group) => group.agentIds));
+  const waiting = agentIds.filter((id) => !seated.has(id));
+  const fill = (group: RoomGroup, limit: number) => {
+    while (waiting.length > 0 && group.agentIds.length < limit) group.agentIds.push(waiting.shift() as string);
+  };
+  for (const group of groups) fill(group, Math.min(group.deskCount, MAX_DESKS_PER_ROOM));
+  for (const group of groups) fill(group, MAX_DESKS_PER_ROOM);
+
+  if (waiting.length > 0) {
+    // Spread the rest evenly instead of leaving one nearly empty room at the end.
+    const size = Math.ceil(waiting.length / Math.ceil(waiting.length / MAX_DESKS_PER_ROOM));
+    const used = new Set(groups.map((group) => group.index));
+    for (let index = 1; waiting.length > 0; index++) {
+      if (used.has(index)) continue;
+      groups.push({ id: roomIdFor(category, index), index, agentIds: waiting.splice(0, size), deskCount: 0 });
+    }
+  }
+  return groups.filter((group) => group.agentIds.length > 0 || group.room?.locked).sort((a, b) => a.index - b.index);
+}
 
 function planFromPrevious(room: Room, previous: Office): { plan: RoomPlan; seating: (string | undefined)[] } {
   const { x, y, width, height } = room.bounds;
@@ -129,49 +171,53 @@ export function generateOffice(agents: readonly Agent[], options: GenerateOption
     grouped.set(category, [...(grouped.get(category) ?? []), agent.id]);
   }
 
-  const reusable = (category: RoomCategory): Room | undefined => {
-    const room = previous?.rooms.find((candidate) => candidate.id === roomIdFor(category));
-    return room && (mode === "incremental" || room.locked) ? room : undefined;
-  };
+  const reusable = (category: RoomCategory): Room[] =>
+    (previous?.rooms ?? []).filter((room) => room.category === category && (mode === "incremental" || room.locked));
 
   const drafts: Draft[] = [];
   for (const category of ROOM_CATEGORIES) {
-    const existing = reusable(category);
-    const kept = existing && previous ? planFromPrevious(existing, previous) : undefined;
-    const base = {
-      id: roomIdFor(category),
-      name: existing?.name ?? ROOM_NAMES[category],
-      category,
-      locked: existing?.locked ?? false,
-      ...(existing ? { preferred: { x: existing.bounds.x, y: existing.bounds.y } } : {}),
-    };
-    const unchangedRank = existing?.locked ? 0 : 1;
-    const rebuiltRank = existing?.locked ? 0 : existing ? 2 : 3;
+    const groups: RoomGroup[] =
+      category === "meeting"
+        ? [{ id: roomIdFor(category), index: 1, agentIds: [], deskCount: 0, ...(reusable(category)[0] ? { room: reusable(category)[0] as Room } : {}) }]
+        : assignRooms(category, grouped.get(category) ?? [], reusable(category), previous);
 
-    if (category === "meeting") {
-      if (agents.length === 0 && !existing?.locked) continue;
-      const seatsNeeded = meetingSeatsFor(agents.length);
-      const seatsAvailable = kept?.plan.furniture.filter((item) => item.type === "chair").length ?? 0;
-      if (kept && seatsAvailable >= seatsNeeded) {
-        drafts.push({ ...base, plan: kept.plan, seating: [], rank: unchangedRank });
-      } else {
-        drafts.push({ ...base, plan: planMeetingRoom(seatsNeeded), seating: [], rank: rebuiltRank });
+    for (const group of groups) {
+      const existing = group.room;
+      const kept = existing && previous ? planFromPrevious(existing, previous) : undefined;
+      const base = {
+        id: group.id,
+        name: existing?.name ?? roomNameFor(category, group.index),
+        category,
+        locked: existing?.locked ?? false,
+        ...(existing ? { preferred: { x: existing.bounds.x, y: existing.bounds.y } } : {}),
+      };
+      const unchangedRank = existing?.locked ? 0 : 1;
+      const rebuiltRank = existing?.locked ? 0 : existing ? 2 : 3;
+
+      if (category === "meeting") {
+        if (agents.length === 0 && !existing?.locked) continue;
+        const seatsNeeded = meetingSeatsFor(agents.length);
+        const seatsAvailable = kept?.plan.furniture.filter((item) => item.type === "chair").length ?? 0;
+        if (kept && seatsAvailable >= seatsNeeded) {
+          drafts.push({ ...base, plan: kept.plan, seating: [], rank: unchangedRank });
+        } else {
+          drafts.push({ ...base, plan: planMeetingRoom(seatsNeeded), seating: [], rank: rebuiltRank });
+        }
+        continue;
       }
-      continue;
-    }
 
-    const agentIds = grouped.get(category) ?? [];
-    if (agentIds.length === 0 && !existing?.locked) continue;
-    if (kept && kept.plan.desks.length >= agentIds.length) {
-      drafts.push({ ...base, plan: kept.plan, seating: seatAgents(kept.seating, agentIds), rank: unchangedRank });
-    } else {
-      const plan = planWorkRoom(category, agentIds.length);
-      drafts.push({
-        ...base,
-        plan,
-        seating: seatAgents(plan.desks.map(() => undefined), agentIds),
-        rank: rebuiltRank,
-      });
+      const agentIds = group.agentIds;
+      if (kept && kept.plan.desks.length >= agentIds.length) {
+        drafts.push({ ...base, plan: kept.plan, seating: seatAgents(kept.seating, agentIds), rank: unchangedRank });
+      } else {
+        const plan = planWorkRoom(category, agentIds.length);
+        drafts.push({
+          ...base,
+          plan,
+          seating: seatAgents(plan.desks.map(() => undefined), agentIds),
+          rank: rebuiltRank,
+        });
+      }
     }
   }
 

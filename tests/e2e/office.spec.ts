@@ -237,6 +237,167 @@ test("Claude Code hooks drive the office through the installed hook script", asy
   expect(problems).toEqual([]);
 });
 
+/** Calls the running app's local API, the way an integration would. */
+async function api<T>(route: string): Promise<T> {
+  const connection = JSON.parse(readFileSync(path.join(userData, "home", "connection.json"), "utf8")) as { port: number; token: string };
+  const response = await fetch(`http://127.0.0.1:${connection.port}${route}`, { headers: { authorization: `Bearer ${connection.token}` } });
+  return (await response.json()) as T;
+}
+
+type OfficeDto = {
+  office: {
+    width: number;
+    rooms: Array<{ id: string; locked: boolean; bounds: { x: number; y: number; width: number } }>;
+    furniture: Array<{ roomId: string; type: string }>;
+  };
+};
+
+test("replays history and supports statistics, customization and layout editing", async ({}, testInfo) => {
+  let page = await launch();
+  await page.getByRole("button", { name: "Sample team", exact: true }).click();
+  await expect(page.getByTestId("team-summary")).toContainText("5 agents");
+  const character = (agentId: string) => page.evaluate((id) => window.__agentOfficeDebug?.character(id) ?? null, agentId);
+  const trigger = async (agentId: string, labels: string[]) => {
+    await page.getByRole("tab", { name: "Team" }).click();
+    await page.locator(`li[data-agent-id="${agentId}"] .agent-main`).click();
+    await page.getByRole("tab", { name: "Setup" }).click();
+    for (const label of labels) {
+      await page.getByTestId("mock-triggers").getByRole("button", { name: label, exact: true }).click();
+      await page.waitForTimeout(150);
+    }
+  };
+  await trigger("tester", ["Start task", "Run command", "Tool fails", "Complete task"]);
+  await trigger("orchestrator", ["Delegate"]);
+
+  // Statistics
+  await page.getByRole("tab", { name: "Stats" }).click();
+  await expect(page.getByTestId("stats-summary")).toContainText("stored events");
+  const testerStats = page.locator('[data-testid=stats] li[data-agent-id="tester"]');
+  await expect(testerStats).toContainText("1 failed");
+  await expect(testerStats).toContainText("1 started, 1 completed");
+
+  // Replay
+  await page.getByRole("tab", { name: "Feed" }).click();
+  await page.getByLabel("Replay range").selectOption("0");
+  await page.getByRole("button", { name: "Replay", exact: true }).click();
+  await expect(page.getByTestId("replay-bar")).toBeVisible();
+  expect(await character("tester")).toMatchObject({ status: "unknown" });
+  await page.getByLabel("Speed").selectOption("16");
+  await expect
+    .poll(() => page.evaluate(() => window.__agentOfficeDebug?.replay() ?? null), { timeout: 20_000 })
+    .toMatchObject({ played: 6, total: 6 });
+  expect(await character("tester")).toMatchObject({ status: "completed" });
+  await page.getByLabel("Position").fill("0");
+  await expect.poll(() => page.evaluate(() => window.__agentOfficeDebug?.replay()?.played ?? -1)).toBeLessThan(6);
+  await page.screenshot({ path: testInfo.outputPath("replay.png") });
+  await page.getByRole("button", { name: "Back to live" }).click();
+  await expect(page.getByTestId("replay-bar")).toHaveCount(0);
+  await expect.poll(() => character("tester")).toMatchObject({ status: "completed", action: "sitting" });
+
+  // Character customization
+  await page.getByRole("tab", { name: "Team" }).click();
+  await page.locator('li[data-agent-id="coder"]').getByRole("button", { name: "Edit" }).click();
+  const form = page.getByTestId("agent-form");
+  await form.getByRole("radio", { name: "char-07" }).click();
+  await form.getByLabel("Shirt color").fill("#3366cc");
+  await form.getByRole("button", { name: "Save agent" }).click();
+  await expect(form).toHaveCount(0);
+  type AgentsDto = { agents: Array<{ id: string; appearance: { characterId: string; color?: string } }> };
+  const coder = async () => (await api<AgentsDto>("/agents")).agents.find((agent) => agent.id === "coder")?.appearance;
+  expect(await coder()).toEqual({ characterId: "char-07", color: "#3366cc" });
+
+  // Furniture customization
+  await page.getByRole("tab", { name: "Office" }).click();
+  const development = page.locator('li[data-room-id="room-development"]');
+  await development.getByText("Furniture").click();
+  await development.getByLabel("Development Room decoration 1").selectOption("water-cooler");
+  await expect
+    .poll(async () => (await api<OfficeDto>("/office")).office.furniture.filter((item) => item.roomId === "room-development").map((item) => item.type))
+    .toContain("water-cooler");
+
+  // Manual layout editing: drag the meeting room six tiles to the right.
+  const before = (await api<OfficeDto>("/office")).office;
+  const meeting = before.rooms.find((room) => room.id === "room-meeting")!;
+  await page.getByRole("button", { name: "Edit layout" }).click();
+  const rect = await page.evaluate(() => window.__agentOfficeDebug?.roomRect("room-meeting") ?? null);
+  expect(rect).not.toBeNull();
+  const tile = rect!.width / meeting.bounds.width;
+  const startX = rect!.x + rect!.width / 2;
+  const startY = rect!.y + tile * 2.5;
+  await page.mouse.move(startX, startY);
+  await page.mouse.down();
+  await page.mouse.move(startX + tile * 6, startY, { steps: 8 });
+  await page.mouse.up();
+  await expect
+    .poll(async () => (await api<OfficeDto>("/office")).office.rooms.find((room) => room.id === "room-meeting"))
+    .toMatchObject({ locked: true, bounds: { x: meeting.bounds.x + 6, y: meeting.bounds.y } });
+  expect((await api<OfficeDto>("/office")).office.width).toBe(before.width + 6);
+
+  // A drop on top of another room is refused and nothing moves.
+  const blocked = await page.evaluate(() => window.__agentOfficeDebug?.roomRect("room-testing") ?? null);
+  const target = await page.evaluate(() => window.__agentOfficeDebug?.roomRect("room-review") ?? null);
+  await page.mouse.move(blocked!.x + blocked!.width / 2, blocked!.y + blocked!.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(target!.x + target!.width / 2, target!.y + target!.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  expect((await api<OfficeDto>("/office")).office.rooms.find((room) => room.id === "room-testing")).toMatchObject({ locked: false });
+  await page.getByRole("button", { name: "Done editing" }).click();
+  await page.screenshot({ path: testInfo.outputPath("edited.png") });
+
+  await quit();
+  page = await launch();
+  await expect(page.getByTestId("team-summary")).toContainText("5 agents");
+  expect(await coder()).toEqual({ characterId: "char-07", color: "#3366cc" });
+  const restored = (await api<OfficeDto>("/office")).office;
+  expect(restored.rooms.find((room) => room.id === "room-meeting")).toMatchObject({ locked: true, bounds: { x: meeting.bounds.x + 6 } });
+  expect(restored.furniture.some((item) => item.roomId === "room-development" && item.type === "water-cooler")).toBe(true);
+  expect(problems).toEqual([]);
+});
+
+test("stays responsive with 30 active characters and restores quickly", async ({}, testInfo) => {
+  const roles = ["Developer", "Researcher", "Tester", "Reviewer", "Designer"];
+  const team = {
+    agents: Array.from({ length: 30 }, (_, index) => ({
+      id: `agent-${index + 1}`,
+      name: `Agent ${index + 1}`,
+      role: index === 0 ? "Manager" : roles[index % roles.length],
+      ...(index === 0 ? {} : { parentAgentId: "agent-1" }),
+    })),
+  };
+  const teamFile = path.join(userData, "team-30.json");
+  writeFileSync(teamFile, JSON.stringify(team));
+
+  let page = await launch();
+  await page.getByTestId("config-file-input").setInputFiles(teamFile);
+  await expect(page.getByTestId("team-summary")).toContainText("30 agents");
+  await page.getByRole("tab", { name: "Setup" }).click();
+  await page.getByRole("button", { name: "Start mock activity" }).click();
+  await page.waitForTimeout(4000);
+
+  const samples: number[] = [];
+  for (let i = 0; i < 6; i++) {
+    await page.waitForTimeout(500);
+    samples.push(await page.evaluate(() => window.__agentOfficeDebug?.stats()?.fps ?? 0));
+  }
+  await page.screenshot({ path: testInfo.outputPath("thirty.png") });
+  await page.getByRole("button", { name: "Stop mock activity" }).click();
+  console.log(`fps with 30 characters: ${samples.join(", ")}`);
+  expect(Math.min(...samples)).toBeGreaterThanOrEqual(30);
+
+  await quit();
+  const launchedAt = Date.now();
+  page = await launch();
+  const windowAt = Date.now();
+  await expect(page.getByTestId("team-summary")).toContainText("30 agents");
+  await expect.poll(() => canvasStats(page), { intervals: [50] }).toMatchObject({ characters: 30 });
+  const restoredAt = Date.now();
+  // The first number is the restore itself; the second also includes starting Electron.
+  console.log(`restore ms: ${restoredAt - windowAt} after the window opened, ${restoredAt - launchedAt} from process start`);
+  expect(restoredAt - windowAt).toBeLessThan(3000);
+  expect(problems).toEqual([]);
+});
+
 test("rejects a malformed configuration and keeps the current team", async () => {
   const page = await launch();
   await page.getByRole("button", { name: "Sample team", exact: true }).click();

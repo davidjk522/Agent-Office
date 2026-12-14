@@ -3,6 +3,7 @@ import {
   AgentInputSchema,
   DEFAULT_SETTINGS,
   EventQuerySchema,
+  FurnitureTypeSchema,
   MAX_AGENTS,
   SettingsSchema,
   type Agent,
@@ -22,7 +23,9 @@ import { validateAgentRelationships } from "./agents/validateAgents";
 import { interactionOf } from "./events/interactions";
 import { sanitizePayload } from "./events/redact";
 import { hasErrors, type Issue } from "./issues";
+import { moveRoom, setFurnitureType, type EditResult } from "./office/editOffice";
 import { generateOffice } from "./office/generateOffice";
+import { computeStats, type StatsReport } from "./stats";
 import type { EngineStorage } from "./storage";
 
 export type ActionResult = { ok: true } | { ok: false; errors: string[] };
@@ -44,6 +47,8 @@ export const EngineCommandSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("removeAgent"), agentId: z.string() }),
   z.object({ type: z.literal("regenerateOffice") }),
   z.object({ type: z.literal("setRoomLocked"), roomId: z.string(), locked: z.boolean() }),
+  z.object({ type: z.literal("moveRoom"), roomId: z.string(), x: z.number().int(), y: z.number().int() }),
+  z.object({ type: z.literal("setFurnitureType"), furnitureId: z.string(), furnitureType: FurnitureTypeSchema }),
   z.object({ type: z.literal("updateSettings"), settings: SettingsSchema.partial() }),
   z.object({ type: z.literal("clearEvents") }),
 ]);
@@ -52,6 +57,7 @@ export type EngineCommand = z.infer<typeof EngineCommandSchema>;
 const OK: ActionResult = { ok: true };
 const MAX_TASKS = 500;
 const MAX_SESSIONS = 300;
+const STATS_EVENT_LIMIT = 100_000;
 
 const fail = (issues: readonly Issue[]): ActionResult => ({
   ok: false,
@@ -179,6 +185,10 @@ export class OfficeEngine {
         };
         return this.changed(true);
       }
+      case "moveRoom":
+        return this.office ? this.applyEdit(moveRoom(this.office, this.agents, command.roomId, command.x, command.y)) : OK;
+      case "setFurnitureType":
+        return this.office ? this.applyEdit(setFurnitureType(this.office, command.furnitureId, command.furnitureType)) : OK;
       case "updateSettings": {
         this.settings = { ...this.settings, ...command.settings };
         this.guard(() => this.storage.saveSettings(this.settings));
@@ -267,6 +277,11 @@ export class OfficeEngine {
     return this.readEvents(parsed.data);
   }
 
+  /** Per-agent statistics over the stored event history. */
+  stats(): StatsReport {
+    return computeStats(this.readEvents({ order: "asc", limit: STATS_EVENT_LIMIT }));
+  }
+
   /** Writes pending changes to storage. */
   flush(): void {
     if (!this.dirty) return;
@@ -337,6 +352,19 @@ export class OfficeEngine {
     for (const [id, session] of this.sessions) {
       if (!ids.has(session.agentId)) this.sessions.delete(id);
     }
+    return this.changed(true);
+  }
+
+  private applyEdit(result: EditResult): ActionResult {
+    if (!result.ok) return { ok: false, errors: [result.error] };
+    this.office = result.office;
+    // Characters rest at their desks, which may just have moved.
+    const seats = new Map(result.office.desks.flatMap((desk) => (desk.agentId ? [[desk.agentId, desk.seat] as const] : [])));
+    this.characters = this.characters.map((character) => {
+      const seat = seats.get(character.agentId);
+      return seat ? { ...character, x: seat.x, y: seat.y } : character;
+    });
+    this.layoutIssues = [];
     return this.changed(true);
   }
 

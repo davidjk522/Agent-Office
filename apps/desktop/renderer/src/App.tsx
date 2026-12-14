@@ -3,17 +3,20 @@ import sampleTeam from "../../../../examples/sample-team.json";
 import { FeedPanel } from "./components/FeedPanel";
 import { InspectorPanel } from "./components/InspectorPanel";
 import { OfficePanel } from "./components/OfficePanel";
+import { ReplayBar } from "./components/ReplayBar";
 import { SetupPanel } from "./components/SetupPanel";
+import { StatsPanel } from "./components/StatsPanel";
 import { TeamPanel } from "./components/TeamPanel";
 import { OfficeView } from "./game/OfficeView";
 import { useOfficeStore } from "./store/officeStore";
 
-const PANEL_WIDTH = 380;
+const PANEL_WIDTH = 400;
 const TABS = [
   ["team", "Team"],
   ["inspector", "Agent"],
   ["feed", "Feed"],
   ["office", "Office"],
+  ["stats", "Stats"],
   ["setup", "Setup"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
@@ -24,6 +27,8 @@ export function App() {
   const roomCount = useOfficeStore((state) => state.office?.rooms.length ?? 0);
   const selectedAgentId = useOfficeStore((state) => state.selectedAgentId);
   const notice = useOfficeStore((state) => state.notice);
+  const replaying = useOfficeStore((state) => state.replay !== null);
+  const editLayout = useOfficeStore((state) => state.editLayout);
   const [panelOpen, setPanelOpen] = useState(true);
   const [tab, setTab] = useState<Tab>("team");
 
@@ -46,7 +51,13 @@ export function App() {
         <span data-testid="team-summary">
           {agentCount} {agentCount === 1 ? "agent" : "agents"} · {roomCount} {roomCount === 1 ? "room" : "rooms"}
         </span>
+        {replaying && <strong className="badge">Replay</strong>}
+        {editLayout && <strong className="badge">Editing layout</strong>}
       </header>
+
+      <div className="replay-dock" style={{ right: panelOpen ? PANEL_WIDTH : 0 }}>
+        <ReplayBar />
+      </div>
 
       {hydrated && agentCount === 0 && (
         <section className="empty-state" style={{ right: panelOpen ? PANEL_WIDTH : 0 }}>
@@ -96,6 +107,7 @@ export function App() {
             {tab === "inspector" && <InspectorPanel />}
             {tab === "feed" && <FeedPanel />}
             {tab === "office" && <OfficePanel />}
+            {tab === "stats" && <StatsPanel />}
             {tab === "setup" && <SetupPanel />}
           </div>
         </aside>

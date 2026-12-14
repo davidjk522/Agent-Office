@@ -42,7 +42,8 @@ export function pickCharacterId(agentId: string): string {
  * observed about it yet.
  */
 export function buildAgent(input: ParsedAgentInput, now: number, existing?: Agent): Agent {
-  const color = input.appearance?.color ?? existing?.appearance.color;
+  // A definition that states an appearance decides the color (including "no color").
+  const color = input.appearance ? input.appearance.color : existing?.appearance.color;
   return {
     id: input.id,
     name: input.name,

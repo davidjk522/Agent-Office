@@ -1,4 +1,4 @@
-import type { ActionResult, EngineCommand, EngineState, MockTrigger } from "@agent-office/core";
+import type { ActionResult, EngineCommand, EngineState, MockTrigger, StatsReport } from "@agent-office/core";
 import type { HookStatus } from "@agent-office/adapters/claude-code/installer";
 import type { AgentEvent, EventQuery, Office } from "@agent-office/shared";
 
@@ -8,6 +8,7 @@ export const CHANNELS = {
   queryEvents: "office:query-events",
   mock: "office:mock",
   claude: "office:claude",
+  stats: "office:stats",
   state: "office:state",
   events: "office:events",
   notice: "office:notice",
@@ -49,6 +50,7 @@ export type PreloadApi = {
   queryEvents(query: EventQuery): Promise<AgentEvent[]>;
   mock(command: MockCommand): Promise<MockStatus>;
   claude(command: IntegrationCommand): Promise<ClaudeStatus>;
+  stats(): Promise<StatsReport>;
   onState(listener: (update: StateUpdate) => void): () => void;
   onEvents(listener: (events: AgentEvent[]) => void): () => void;
   onNotice(listener: (message: string) => void): () => void;

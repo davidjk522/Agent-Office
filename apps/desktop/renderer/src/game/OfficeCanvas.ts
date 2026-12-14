@@ -1,7 +1,7 @@
 import "pixi.js/unsafe-eval";
 import { Application, Container, type FederatedPointerEvent } from "pixi.js";
 import type { CharacterView } from "@agent-office/core";
-import type { Agent, Office } from "@agent-office/shared";
+import { TILE_SIZE, type Agent, type Office, type Point, type Room } from "@agent-office/shared";
 import type { SpriteAtlas } from "./assets/atlas";
 import type { Link } from "./links";
 import { OfficeScene } from "./scenes/OfficeScene";
@@ -14,6 +14,22 @@ export type OfficeCanvasOptions = {
   frame(deltaMs: number): readonly CharacterView[];
   /** Runtime interactions to draw this frame. */
   links(): readonly Link[];
+  /** Whether a room may be dropped with its top-left wall tile at (x, y). */
+  canMoveRoom(roomId: string, x: number, y: number): boolean;
+  onMoveRoom(roomId: string, x: number, y: number): void;
+};
+
+type RoomDrag = {
+  pointerId: number;
+  roomId: string;
+  /** Tile inside the room that was grabbed. */
+  grab: Point;
+  origin: Point;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  valid: boolean;
 };
 
 export type OfficeCanvasStats = { rooms: number; furniture: number; characters: number; zoom: number; fps: number };
@@ -40,6 +56,8 @@ export class OfficeCanvas {
   private sceneSize = "";
   private drag: { pointerId: number; x: number; y: number; moved: boolean } | null = null;
   private suppressTap = false;
+  private editMode = false;
+  private roomDrag: RoomDrag | null = null;
   private readonly disposers: Array<() => void> = [];
 
   private constructor(private readonly options: OfficeCanvasOptions) {}
@@ -92,6 +110,29 @@ export class OfficeCanvas {
     this.scene?.characters.get(this.selectedId ?? "")?.setSelected(false);
     this.selectedId = agentId;
     this.scene?.characters.get(agentId ?? "")?.setSelected(true);
+  }
+
+  /** In edit mode dragging a room moves it instead of panning the camera. */
+  setEditMode(editMode: boolean): void {
+    this.editMode = editMode;
+    if (!editMode && this.roomDrag) {
+      this.roomDrag = null;
+      this.scene?.drawGhost(null, true);
+    }
+  }
+
+  /** Where a room is on screen, in CSS pixels relative to the viewport. */
+  roomRect(roomId: string): { x: number; y: number; width: number; height: number } | null {
+    const room = this.scene?.office.rooms.find((candidate) => candidate.id === roomId);
+    if (!room) return null;
+    const view = this.app.canvas.getBoundingClientRect();
+    const scale = this.world.scale.x * TILE_SIZE;
+    return {
+      x: view.left + this.world.x + room.bounds.x * scale,
+      y: view.top + this.world.y + room.bounds.y * scale,
+      width: room.bounds.width * scale,
+      height: room.bounds.height * scale,
+    };
   }
 
   setOverlay(options: { links: boolean; hierarchy: boolean }): void {
@@ -151,6 +192,21 @@ export class OfficeCanvas {
     this.world.position.set(Math.round(screenX - worldX * next), Math.round(screenY - worldY * next));
   }
 
+  private tileAt(event: PointerEvent): Point {
+    const view = this.app.canvas.getBoundingClientRect();
+    const scale = this.world.scale.x * TILE_SIZE;
+    return {
+      x: Math.floor((event.clientX - view.left - this.world.x) / scale),
+      y: Math.floor((event.clientY - view.top - this.world.y) / scale),
+    };
+  }
+
+  private roomAt(tile: Point): Room | undefined {
+    return this.scene?.office.rooms.find(
+      ({ bounds }) => tile.x >= bounds.x && tile.x < bounds.x + bounds.width && tile.y >= bounds.y && tile.y < bounds.y + bounds.height,
+    );
+  }
+
   private attach(): void {
     const { app, world } = this;
     app.stage.addChild(world);
@@ -158,7 +214,7 @@ export class OfficeCanvas {
     app.stage.hitArea = app.screen;
 
     app.stage.on("pointertap", (event: FederatedPointerEvent) => {
-      if (this.suppressTap) return;
+      if (this.suppressTap || this.editMode) return;
       let target: Container | null = event.target as Container | null;
       while (target && !("agentId" in target)) target = target.parent;
       this.options.onSelectAgent(target ? String((target as Container & { agentId: string }).agentId) : null);
@@ -186,9 +242,40 @@ export class OfficeCanvas {
 
     listen("pointerdown", (event) => {
       this.suppressTap = false;
+      const tile = this.tileAt(event);
+      const room = this.editMode ? this.roomAt(tile) : undefined;
+      if (room) {
+        const { x, y, width, height } = room.bounds;
+        this.roomDrag = {
+          pointerId: event.pointerId,
+          roomId: room.id,
+          grab: { x: tile.x - x, y: tile.y - y },
+          origin: { x, y },
+          x,
+          y,
+          width,
+          height,
+          valid: true,
+        };
+        view.setPointerCapture(event.pointerId);
+        return;
+      }
       this.drag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
     });
     listen("pointermove", (event) => {
+      const roomDrag = this.roomDrag;
+      if (roomDrag?.pointerId === event.pointerId) {
+        const tile = this.tileAt(event);
+        const x = tile.x - roomDrag.grab.x;
+        const y = tile.y - roomDrag.grab.y;
+        if (x === roomDrag.x && y === roomDrag.y) return;
+        roomDrag.x = x;
+        roomDrag.y = y;
+        const unmoved = x === roomDrag.origin.x && y === roomDrag.origin.y;
+        roomDrag.valid = unmoved || this.options.canMoveRoom(roomDrag.roomId, x, y);
+        this.scene?.drawGhost(unmoved ? null : roomDrag, roomDrag.valid);
+        return;
+      }
       const drag = this.drag;
       if (!drag || drag.pointerId !== event.pointerId) return;
       const dx = event.clientX - drag.x;
@@ -205,6 +292,14 @@ export class OfficeCanvas {
       drag.y = event.clientY;
     });
     const endDrag = (event: PointerEvent) => {
+      const roomDrag = this.roomDrag;
+      if (roomDrag?.pointerId === event.pointerId) {
+        this.roomDrag = null;
+        this.scene?.drawGhost(null, true);
+        const moved = roomDrag.x !== roomDrag.origin.x || roomDrag.y !== roomDrag.origin.y;
+        if (event.type === "pointerup" && moved && roomDrag.valid) this.options.onMoveRoom(roomDrag.roomId, roomDrag.x, roomDrag.y);
+        return;
+      }
       if (this.drag?.pointerId !== event.pointerId) return;
       if (this.drag.moved) view.style.cursor = "";
       this.drag = null;

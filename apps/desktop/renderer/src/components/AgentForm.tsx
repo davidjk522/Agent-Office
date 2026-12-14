@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
-import type { Agent, AgentInput } from "@agent-office/shared";
+import { CHARACTER_IDS, type Agent, type AgentInput } from "@agent-office/shared";
+import { characterPreviewUrl } from "../game/assets/placeholderAtlas";
 import type { ActionResult } from "../store/officeStore";
 
 type Props = {
@@ -23,6 +24,8 @@ export function AgentForm({ agents, agent, onSubmit, onCancel }: Props) {
   const [parentAgentId, setParentAgentId] = useState(agent?.parentAgentId ?? "");
   const [responsibilities, setResponsibilities] = useState(agent?.responsibilities.join("\n") ?? "");
   const [tools, setTools] = useState(agent?.tools.join(", ") ?? "");
+  const [characterId, setCharacterId] = useState(agent?.appearance.characterId ?? "");
+  const [color, setColor] = useState(agent?.appearance.color ?? "");
   const [errors, setErrors] = useState<string[]>([]);
 
   const submit = async (event: FormEvent) => {
@@ -35,6 +38,7 @@ export function AgentForm({ agents, agent, onSubmit, onCancel }: Props) {
       parentAgentId: parentAgentId === "" ? null : parentAgentId,
       responsibilities: splitList(responsibilities, /\n/),
       tools: splitList(tools, /[,\n]/),
+      appearance: { ...(characterId ? { characterId } : {}), ...(color ? { color } : {}) },
     });
     setErrors(result.ok ? [] : result.errors);
   };
@@ -74,6 +78,38 @@ export function AgentForm({ agents, agent, onSubmit, onCancel }: Props) {
         Tools (comma separated)
         <input value={tools} placeholder="Read, Edit, Bash" onChange={(event) => setTools(event.target.value)} />
       </label>
+      <fieldset className="character-picker">
+        <legend>Character</legend>
+        <div className="row" role="radiogroup" aria-label="Character">
+          {!agent && (
+            <button type="button" role="radio" aria-checked={characterId === ""} className={characterId === "" ? "selected" : ""} onClick={() => setCharacterId("")}>
+              Auto
+            </button>
+          )}
+          {CHARACTER_IDS.map((id) => (
+            <button
+              key={id}
+              type="button"
+              role="radio"
+              aria-checked={characterId === id}
+              aria-label={id}
+              className={characterId === id ? "sprite selected" : "sprite"}
+              onClick={() => setCharacterId(id)}
+            >
+              <img src={characterPreviewUrl(id, color || undefined)} alt="" width={32} height={48} />
+            </button>
+          ))}
+        </div>
+        <div className="row">
+          <label className="inline-field">
+            Shirt color
+            <input type="color" aria-label="Shirt color" value={color || "#808080"} onChange={(event) => setColor(event.target.value)} />
+          </label>
+          <button type="button" disabled={color === ""} onClick={() => setColor("")}>
+            Use the character's own
+          </button>
+        </div>
+      </fieldset>
       {errors.length > 0 && (
         <ul className="errors" role="alert">
           {errors.map((message) => (

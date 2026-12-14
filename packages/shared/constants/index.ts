@@ -5,6 +5,10 @@ export const CORRIDOR_WIDTH = 2;
 export const OFFICE_MARGIN = 2;
 
 export const MAX_AGENTS = 200;
+/** A work room never holds more desks than this; a bigger team gets another room. */
+export const MAX_DESKS_PER_ROOM = 8;
+/** Single-tile furniture a user can swap freely. */
+export const DECOR_TYPES = ["plant", "bookshelf", "server-rack", "cabinet", "water-cooler"] as const;
 export const MAX_CONFIG_BYTES = 1_000_000;
 
 export const AGENT_SOURCES = ["claude-code", "copilot", "custom"] as const;

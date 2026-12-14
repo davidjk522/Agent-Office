@@ -1,6 +1,6 @@
 import { Container, Graphics, Sprite, Text, TilingSprite } from "pixi.js";
 import type { CharacterView } from "@agent-office/core";
-import { TILE_SIZE, type Agent, type Office, type Room } from "@agent-office/shared";
+import { TILE_SIZE, type Agent, type Bounds, type Office, type Room } from "@agent-office/shared";
 import type { SpriteAtlas } from "../assets/atlas";
 import { CharacterSprite } from "../entities/CharacterSprite";
 import { LINK_TTL_MS, type Link } from "../links";
@@ -18,8 +18,8 @@ const DASH = 5;
 const GAP = 4;
 
 /**
- * The display tree of one office layout. Layers, bottom to top: floors, walls, depth-sorted
- * entities (furniture and characters), overlay, room signs. Floors, walls and furniture are
+ * The display tree of one office layout. Layers, bottom to top: floors and walls, room signs,
+ * depth-sorted entities (furniture and characters), relationship overlay, drag preview. Floors, walls and furniture are
  * built once per layout; characters are added, removed and animated as the team changes.
  */
 export class OfficeScene extends Container {
@@ -29,6 +29,7 @@ export class OfficeScene extends Container {
   /** Drawn above the entities; cleared and redrawn by the canvas each frame. */
   readonly overlay = new Graphics();
   private readonly entities = new Container();
+  private readonly ghost = new Graphics();
 
   constructor(
     readonly office: Office,
@@ -41,7 +42,8 @@ export class OfficeScene extends Container {
     const background = new Container();
     const signs = new Container();
     this.entities.sortableChildren = true;
-    this.addChild(background, this.entities, this.overlay, signs);
+    // Signs sit under the characters so name tags and action bubbles are never hidden by them.
+    this.addChild(background, signs, this.entities, this.overlay, this.ghost);
 
     background.addChild(
       new TilingSprite({ texture: atlas.floor("corridor"), width: this.pixelWidth, height: this.pixelHeight }),
@@ -147,6 +149,17 @@ export class OfficeScene extends Container {
       const age = (nowMs - link.startedAt) / LINK_TTL_MS;
       g.stroke({ width: 2, color: LINK_COLORS[link.type], alpha: Math.max(0, Math.min(1, (1 - age) * 2)) });
     }
+  }
+
+  /** Shows where a room being dragged would land, or hides the preview when `bounds` is null. */
+  drawGhost(bounds: Bounds | null, valid: boolean): void {
+    this.ghost.clear();
+    if (!bounds) return;
+    const color = valid ? 0x7ee08a : 0xe5534b;
+    this.ghost
+      .rect(bounds.x * T, bounds.y * T, bounds.width * T, bounds.height * T)
+      .fill({ color, alpha: 0.22 })
+      .stroke({ width: 2, color, alpha: 0.95 });
   }
 
   private addWalls(layer: Container, room: Room): void {

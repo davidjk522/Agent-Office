@@ -447,6 +447,143 @@ button.link {
   color: var(--danger);
 }
 
+.badge {
+  padding: 0 6px;
+  background: var(--accent);
+  color: var(--ink);
+  font-size: 11px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+
+.replay-dock {
+  position: absolute;
+  left: 0;
+  bottom: 56px;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.replay-bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 10px;
+  border: 2px solid var(--ink);
+  background: var(--panel);
+  box-shadow: 0 3px 0 rgb(0 0 0 / 30%);
+  pointer-events: auto;
+}
+
+.replay-bar input[type="range"] {
+  width: 220px;
+  padding: 0;
+  accent-color: var(--accent);
+}
+
+.replay-bar select {
+  width: auto;
+}
+
+.replay-time {
+  min-width: 132px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.character-picker {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 8px;
+  border: 2px solid var(--line);
+}
+
+.character-picker legend {
+  padding: 0 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.character-picker button.sprite {
+  padding: 2px;
+  line-height: 0;
+}
+
+.character-picker button.selected {
+  border-color: var(--accent);
+  background: #4b4363;
+}
+
+.character-picker img {
+  image-rendering: pixelated;
+}
+
+.inline-field input[type="color"] {
+  width: 40px;
+  height: 26px;
+  padding: 1px;
+}
+
+.stat-list {
+  display: grid;
+  gap: 8px;
+}
+
+.stat-card {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  padding: 8px 10px;
+  border: 2px solid var(--ink);
+  background: var(--panel-raised);
+}
+
+.stat-card dl {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px 12px;
+  width: 100%;
+  font-size: 12px;
+}
+
+.stat-card dl div {
+  display: flex;
+  gap: 6px;
+  justify-content: space-between;
+}
+
+.stat-card dl div:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
+.stat-card dt {
+  color: var(--muted);
+}
+
+.stat-card .bad {
+  color: var(--danger);
+}
+
+.room-list li {
+  flex-wrap: wrap;
+}
+
+.room-list details {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.room-list details .row {
+  margin-top: 6px;
+}
+
+.room-list details select {
+  width: auto;
+}
+
 .segmented {
   display: flex;
 }
@@ -506,6 +643,14 @@ button.link {
   border-left: 3px solid var(--line);
   background: #272334;
   font-size: 12px;
+}
+
+.event .link {
+  justify-self: start;
+}
+
+.row select {
+  width: auto;
 }
 
 .event time {

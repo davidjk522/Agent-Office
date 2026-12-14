@@ -1,9 +1,10 @@
 import { useEffect, useRef } from "react";
-import type { CharacterView } from "@agent-office/core";
+import { moveRoom, type CharacterView } from "@agent-office/core";
 import { useOfficeStore } from "../store/officeStore";
 import { createPlaceholderAtlas } from "./assets/placeholderAtlas";
 import { activeLinks, type Link } from "./links";
 import { OfficeCanvas, type OfficeCanvasStats } from "./OfficeCanvas";
+import { replay, type ReplayStatus } from "./replay";
 import { simulation } from "./simulation";
 
 declare global {
@@ -15,6 +16,8 @@ declare global {
       /** When the event with this id reached the simulation (epoch ms), if it has. */
       appliedAt(eventId: string): number | null;
       links(): readonly Link[];
+      roomRect(roomId: string): { x: number; y: number; width: number; height: number } | null;
+      replay(): ReplayStatus | null;
     };
   }
 }
@@ -38,8 +41,19 @@ export function OfficeView({ rightInset }: { rightInset: number }) {
       atlas: createPlaceholderAtlas(),
       onSelectAgent: (agentId) => useOfficeStore.getState().selectAgent(agentId),
       frame: (deltaMs) => {
-        simulation.update(deltaMs);
+        if (replay.active) replay.advance(deltaMs);
+        else simulation.update(deltaMs);
         return simulation.views();
+      },
+      canMoveRoom: (roomId, x, y) => {
+        const { office, agents } = useOfficeStore.getState();
+        return office !== null && moveRoom(office, agents, roomId, x, y).ok;
+      },
+      onMoveRoom: (roomId, x, y) => {
+        const store = useOfficeStore.getState();
+        void store.run({ type: "moveRoom", roomId, x, y }).then((result) => {
+          if (!result.ok) useOfficeStore.setState({ notice: result.errors.join(" ") });
+        });
       },
       links: () => activeLinks.active(),
     }).then((canvas) => {
@@ -51,7 +65,8 @@ export function OfficeView({ rightInset }: { rightInset: number }) {
       canvas.setRightInset(insetRef.current);
 
       const sync = () => {
-        const { office, agents, selectedAgentId, showLinks, showHierarchy } = useOfficeStore.getState();
+        const { office, agents, selectedAgentId, showLinks, showHierarchy, editLayout } = useOfficeStore.getState();
+        canvas.setEditMode(editLayout);
         canvas.setOverlay({ links: showLinks, hierarchy: showHierarchy });
         canvas.setOffice(office);
         canvas.setAgents(agents);
@@ -64,6 +79,8 @@ export function OfficeView({ rightInset }: { rightInset: number }) {
         character: (agentId) => simulation.view(agentId) ?? null,
         appliedAt: (eventId) => useOfficeStore.getState().appliedAt.get(eventId) ?? null,
         links: () => activeLinks.active(),
+        roomRect: (roomId) => canvas.roomRect(roomId),
+        replay: () => replay.status(),
       };
     });
 

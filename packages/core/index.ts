@@ -1,6 +1,7 @@
 export * from "./issues";
 export * from "./storage";
 export * from "./engine";
+export * from "./stats";
 export * from "./agents/agentConfig";
 export * from "./agents/agentState";
 export * from "./agents/validateAgents";
@@ -16,6 +17,7 @@ export * from "./events/mockGenerator";
 export * from "./events/redact";
 export * from "./events/tools";
 export * from "./office/classifyRole";
+export * from "./office/editOffice";
 export * from "./office/generateOffice";
 export * from "./office/layout";
 export * from "./office/roomPlanner";

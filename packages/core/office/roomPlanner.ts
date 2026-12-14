@@ -1,4 +1,4 @@
-import type { FurnitureType, Point, RoomCategory } from "@agent-office/shared";
+import { MAX_DESKS_PER_ROOM, type FurnitureType, type Point, type RoomCategory } from "@agent-office/shared";
 
 /** A room described in coordinates relative to its own top-left wall tile. */
 export type RoomPlan = {
@@ -31,9 +31,9 @@ const CATEGORY_PROP: Record<Exclude<RoomCategory, "meeting">, FurnitureType> = {
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
-/** Desks a work room is built with: always at least one spare so a new agent has a seat. */
+/** Desks a work room is built with: one spare so a new agent has a seat, up to the room limit. */
 export function deskCapacityFor(agentCount: number): number {
-  return Math.max(2, agentCount + 1);
+  return Math.max(agentCount, Math.min(MAX_DESKS_PER_ROOM, Math.max(2, agentCount + 1)));
 }
 
 /**

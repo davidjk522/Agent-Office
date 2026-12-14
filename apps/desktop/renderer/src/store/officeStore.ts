@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { ActionResult, EngineCommand, EngineState, Issue } from "@agent-office/core";
+import type { ActionResult, EngineCommand, EngineState, Issue, StatsReport } from "@agent-office/core";
 import {
   DEFAULT_SETTINGS,
   type Agent,
@@ -19,6 +19,7 @@ import type {
   StateUpdate,
 } from "../../../electron/ipc/channels";
 import { activeLinks } from "../game/links";
+import { replay, type ReplayStatus } from "../game/replay";
 import { simulation } from "../game/simulation";
 
 declare global {
@@ -31,6 +32,7 @@ export type { ActionResult };
 
 /** Events kept in the window for the feed; the full history stays in the database. */
 const MAX_FEED_EVENTS = 1000;
+const MAX_REPLAY_EVENTS = 20_000;
 const NO_SHELL = "Agent Office has to run inside its desktop app; this page has no connection to it.";
 
 type OfficeState = {
@@ -51,6 +53,10 @@ type OfficeState = {
   showLinks: boolean;
   /** Draw the organizational hierarchy between desks. */
   showHierarchy: boolean;
+  /** Dragging rooms in the office moves them. */
+  editLayout: boolean;
+  /** Set while a recorded history is replayed instead of live activity. */
+  replay: ReplayStatus | null;
   mockRunning: boolean;
   server: ServerStatus | null;
   /** A message for the user about something that went wrong outside their control. */
@@ -60,6 +66,10 @@ type OfficeState = {
   run(command: EngineCommand): Promise<ActionResult>;
   mock(command: MockCommand): Promise<void>;
   claude(action: IntegrationCommand["action"]): Promise<ClaudeStatus | null>;
+  loadStats(): Promise<StatsReport | null>;
+  /** Replays stored events from the last `rangeMs` (everything when null). Returns a message when there is nothing to replay. */
+  startReplay(rangeMs: number | null): Promise<string | null>;
+  stopReplay(): void;
   selectAgent(agentId: string | null): void;
   dismissNotice(): void;
 };
@@ -70,8 +80,9 @@ export const useOfficeStore = create<OfficeState>((set, get) => {
   const applyState = (update: StateUpdate | EngineState) => {
     const office = "office" in update && update.office !== undefined ? update.office : get().office;
     const { selectedAgentId, connections: previous, hydrated } = get();
-    simulation.sync(office, update.agents);
-    if (hydrated) {
+    // During a replay the simulation derives statuses from the replayed events.
+    simulation.sync(office, update.agents, { statuses: !replay.active });
+    if (hydrated && !replay.active) {
       // A connection that just saw another interaction is shown as a live link.
       const before = new Map(previous.map((connection) => [connection.id, connection.interactionCount ?? 0]));
       for (const connection of update.connections) {
@@ -95,7 +106,8 @@ export const useOfficeStore = create<OfficeState>((set, get) => {
     const now = Date.now();
     const appliedAt = get().appliedAt;
     for (const event of incoming) {
-      simulation.handleEvent(event);
+      // Live events keep arriving in the feed during a replay but do not disturb it.
+      if (!replay.active) simulation.handleEvent(event);
       appliedAt.set(event.id, now);
     }
     if (appliedAt.size > MAX_FEED_EVENTS) {
@@ -103,6 +115,8 @@ export const useOfficeStore = create<OfficeState>((set, get) => {
     }
     set({ events: [...get().events, ...incoming].slice(-MAX_FEED_EVENTS) });
   };
+
+  replay.onStatus((status) => set({ replay: status }));
 
   return {
     hydrated: false,
@@ -118,6 +132,8 @@ export const useOfficeStore = create<OfficeState>((set, get) => {
     selectedAgentId: null,
     showLinks: true,
     showHierarchy: false,
+    editLayout: false,
+    replay: null,
     mockRunning: false,
     server: null,
     notice: null,
@@ -170,6 +186,40 @@ export const useOfficeStore = create<OfficeState>((set, get) => {
         set({ notice: describe(error) });
         return null;
       }
+    },
+
+    async loadStats() {
+      try {
+        return (await window.agentOffice?.stats()) ?? null;
+      } catch (error) {
+        set({ notice: describe(error) });
+        return null;
+      }
+    },
+
+    async startReplay(rangeMs) {
+      const api = window.agentOffice;
+      if (!api) return NO_SHELL;
+      try {
+        const history = await api.queryEvents({
+          ...(rangeMs === null ? {} : { since: Date.now() - rangeMs }),
+          order: "asc",
+          limit: MAX_REPLAY_EVENTS,
+        });
+        if (history.length === 0) return "There are no stored events in that period.";
+        set({ editLayout: false });
+        replay.start(history);
+        return null;
+      } catch (error) {
+        return describe(error);
+      }
+    },
+
+    stopReplay() {
+      replay.stop();
+      // Back to the present: everyone at their desk, showing their live status.
+      simulation.reset();
+      simulation.sync(get().office, get().agents);
     },
 
     selectAgent(agentId) {

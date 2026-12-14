@@ -77,6 +77,8 @@ function EventsView() {
   const [agentFilter, setAgentFilter] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
   const [search, setSearch] = useState("");
+  const [replayRange, setReplayRange] = useState("300000");
+  const [replayMessage, setReplayMessage] = useState<string | null>(null);
   const nameOf = useMemo(() => nameResolver(agents), [agents]);
 
   const visible = useMemo(() => {
@@ -98,7 +100,30 @@ function EventsView() {
   return (
     <div className="stack">
       <section className="stack">
-        <h2>Activity</h2>
+        <div className="row spread">
+          <h2>Activity</h2>
+          <span className="row">
+            <select aria-label="Replay range" value={replayRange} onChange={(event) => setReplayRange(event.target.value)}>
+              <option value="300000">Last 5 minutes</option>
+              <option value="1800000">Last 30 minutes</option>
+              <option value="7200000">Last 2 hours</option>
+              <option value="0">Everything stored</option>
+            </select>
+            <button
+              type="button"
+              title="Watch the office replay this period"
+              onClick={() =>
+                void useOfficeStore
+                  .getState()
+                  .startReplay(replayRange === "0" ? null : Number(replayRange))
+                  .then(setReplayMessage)
+              }
+            >
+              Replay
+            </button>
+          </span>
+        </div>
+        {replayMessage && <p className="hint">{replayMessage}</p>}
         <div className="filters">
           <select aria-label="Filter by agent" value={agentFilter} onChange={(event) => setAgentFilter(event.target.value)}>
             <option value="">All agents</option>

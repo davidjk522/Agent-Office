@@ -313,6 +313,34 @@ function paintStatus(paint: Paint, status: AgentStatus): void {
   paint(STATUS_COLORS[status], 2, 2, 3, 3);
 }
 
+const previews = new Map<string, string>();
+
+/** A data URL of a character sprite, for use in ordinary HTML (pickers, lists). */
+export function characterPreviewUrl(characterId: string, shirtColor?: string): string {
+  const key = `${characterId}:${shirtColor ?? ""}`;
+  const cached = previews.get(key);
+  if (cached !== undefined) return cached;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = 16;
+  canvas.height = 24;
+  const context = canvas.getContext("2d");
+  if (!context) return "";
+  const look = (LOOKS as Record<string, CharacterLook>)[characterId] ?? DEFAULT_LOOK;
+  paintCharacter(
+    (color, x, y, w = 1, h = 1) => {
+      context.fillStyle = color;
+      context.fillRect(x, y, w, h);
+    },
+    shirtColor ? { ...look, shirt: shirtColor } : look,
+    "down",
+    0,
+  );
+  const url = canvas.toDataURL();
+  previews.set(key, url);
+  return url;
+}
+
 /**
  * Temporary pixel art drawn in code. Every sprite is cached, so each texture exists once no
  * matter how many tiles or characters use it.
