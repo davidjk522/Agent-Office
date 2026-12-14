@@ -1,7 +1,7 @@
 import "pixi.js/unsafe-eval";
 import { Application, Container, type FederatedPointerEvent } from "pixi.js";
 import type { CharacterView } from "@agent-office/core";
-import { TILE_SIZE, type Agent, type Bounds, type Office, type Point } from "@agent-office/shared";
+import { TILE_SIZE, type Agent, type AgentWorkload, type Bounds, type Office, type Point } from "@agent-office/shared";
 import type { SpriteAtlas } from "./assets/atlas";
 import type { Link } from "./links";
 import { OfficeScene } from "./scenes/OfficeScene";
@@ -52,6 +52,8 @@ export class OfficeCanvas {
   private selected: ReadonlySet<string> = new Set();
   private box: { pointerId: number; startX: number; startY: number } | null = null;
   private rightInset = 0;
+  private workloads: ReadonlyMap<string, AgentWorkload> = new Map();
+  private showWorkload = true;
   private showLinks = true;
   private showHierarchy = false;
   private sceneSize = "";
@@ -92,6 +94,7 @@ export class OfficeCanvas {
     this.scene = new OfficeScene(office, this.options.atlas);
     this.world.addChild(this.scene);
     this.scene.syncAgents(this.agents, this.selected);
+    this.scene.applyWorkloads(this.workloads, this.showWorkload);
 
     // Keep the user's camera unless the office itself changed size.
     const size = `${office.width}x${office.height}`;
@@ -105,6 +108,14 @@ export class OfficeCanvas {
     if (agents === this.agents) return;
     this.agents = agents;
     this.scene?.syncAgents(agents, this.selected);
+    this.scene?.applyWorkloads(this.workloads, this.showWorkload);
+  }
+
+  setWorkloads(workloads: ReadonlyMap<string, AgentWorkload>, show: boolean): void {
+    if (workloads === this.workloads && show === this.showWorkload) return;
+    this.workloads = workloads;
+    this.showWorkload = show;
+    this.scene?.applyWorkloads(workloads, show);
   }
 
   setSelected(agentIds: readonly string[]): void {

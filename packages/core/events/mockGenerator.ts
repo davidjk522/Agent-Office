@@ -58,6 +58,8 @@ export class MockGenerator {
   private sequence = 0;
   private readonly plans = new Map<string, MockTrigger[]>();
   private readonly taskIds = new Map<string, string>();
+  /** The tool call each agent has running, so the next step can end it as a real agent would. */
+  private readonly openTools = new Map<string, { toolUseId: string; toolName: string }>();
   private steps = 0;
 
   constructor(seed = 1) {
@@ -79,7 +81,21 @@ export class MockGenerator {
     });
     const others = agents.filter((agent) => agent.id !== agentId);
     const currentTask = this.taskIds.get(agentId);
+    const open = this.openTools.get(agentId);
+    this.openTools.delete(agentId);
+    // Whatever tool was running ends before the agent does the next thing.
+    const closing = open && trigger !== "tool.failed" ? [make("tool.completed", open, agentId, currentTask)] : [];
+    return [...closing, ...this.produce(trigger, agentId, others, currentTask, open, make)];
+  }
 
+  private produce(
+    trigger: MockTrigger,
+    agentId: string,
+    others: readonly Agent[],
+    currentTask: string | undefined,
+    open: { toolUseId: string; toolName: string } | undefined,
+    make: (type: string, payload: Record<string, unknown>, forAgent?: string, taskId?: string) => MockEvent,
+  ): MockEvent[] {
     switch (trigger) {
       case "task.started": {
         const taskId = `mock-task-${++this.sequence}`;
@@ -93,7 +109,14 @@ export class MockGenerator {
         return [make(trigger, payload, agentId, currentTask)];
       }
       case "tool.failed":
-        return [make("tool.failed", { toolName: "Bash", command: "npm test", error: "2 tests failed" }, agentId, currentTask)];
+        return [
+          make(
+            "tool.failed",
+            { toolName: open?.toolName ?? "Bash", ...(open ? { toolUseId: open.toolUseId } : {}), command: "npm test", error: "2 tests failed" },
+            agentId,
+            currentTask,
+          ),
+        ];
       case "waiting":
         return [make("agent.waiting", {}, agentId, currentTask)];
       case "delegation": {
@@ -116,6 +139,7 @@ export class MockGenerator {
         const tool = TOOL_TRIGGERS[trigger];
         if (!tool) return [];
         const toolUseId = `mock-tool-${++this.sequence}`;
+        this.openTools.set(agentId, { toolUseId, toolName: tool.toolName });
         return [make("tool.started", { toolName: tool.toolName, toolUseId, ...tool.detail(this.pick) }, agentId, currentTask)];
       }
     }

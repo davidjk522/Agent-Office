@@ -1,6 +1,6 @@
 import { Container, Graphics, Sprite, Text, TilingSprite } from "pixi.js";
 import type { CharacterView } from "@agent-office/core";
-import { TILE_SIZE, type Agent, type Bounds, type Office, type Room } from "@agent-office/shared";
+import { TILE_SIZE, type Agent, type AgentWorkload, type Bounds, type Office, type Room } from "@agent-office/shared";
 import type { SpriteAtlas } from "../assets/atlas";
 import { CharacterSprite } from "../entities/CharacterSprite";
 import { LINK_TTL_MS, type Link } from "../links";
@@ -93,6 +93,11 @@ export class OfficeScene extends Container {
       this.characters.set(agent.id, sprite);
       this.entities.addChild(sprite);
     }
+  }
+
+  /** Updates every character's workload bar and hover text. */
+  applyWorkloads(workloads: ReadonlyMap<string, AgentWorkload>, showGauges: boolean): void {
+    for (const [id, sprite] of this.characters) sprite.setWorkload(workloads.get(id), showGauges);
   }
 
   applyViews(views: readonly CharacterView[], timeMs: number): void {

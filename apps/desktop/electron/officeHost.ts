@@ -70,6 +70,9 @@ export class OfficeHost {
     this.commandQueue.onReport = (commandId, status, message) => this.control.report(commandId, status, message);
     this.engine.onEvent((event) => this.control.handleEvent(event));
     this.control.onChange(() => {
+      // Tasks the user assigned that have not started count as pending work.
+      const agents = this.engine.getState().agents;
+      this.engine.setAssignedPending(new Map(agents.map((agent) => [agent.id, this.control.pendingTaskCount(agent.id)])));
       this.controlChanged = true;
       this.schedulePush();
     });
@@ -131,6 +134,7 @@ export class OfficeHost {
   tick(): void {
     this.commandQueue.expire();
     this.control.refresh();
+    this.engine.sampleWorkload();
   }
 
   disconnect(): void {

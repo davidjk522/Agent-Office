@@ -59,6 +59,44 @@ export const TaskSchema = z.object({
   endedAt: z.number().int().nonnegative().optional(),
 });
 
+export const WORKLOAD_LEVELS = ["idle", "low", "moderate", "high", "overloaded"] as const;
+
+/** How the workload score is computed. Every number can be changed in the settings. */
+export const WorkloadConfigSchema = z.object({
+  /** Points per running task, per running tool call, and per task waiting to start. */
+  taskWeight: z.number().min(0).max(100),
+  toolWeight: z.number().min(0).max(100),
+  pendingWeight: z.number().min(0).max(100),
+  /** The lowest score of each level. */
+  thresholds: z.object({
+    low: z.number().min(0).max(100),
+    moderate: z.number().min(0).max(100),
+    high: z.number().min(0).max(100),
+    overloaded: z.number().min(0).max(100),
+  }),
+  /** How often an unchanged workload is written to the history. */
+  sampleIntervalSeconds: z.number().int().min(15).max(3600),
+});
+
+/** An agent's activity-based workload. It is an estimate from observed events, not a resource measurement. */
+export const AgentWorkloadSchema = z.object({
+  agentId: z.string().min(1),
+  activeTaskCount: z.number().int().nonnegative(),
+  pendingTaskCount: z.number().int().nonnegative(),
+  activeToolCount: z.number().int().nonnegative(),
+  /** How long the oldest running task has been running. Shown for information; not part of the score. */
+  currentTaskDurationMs: z.number().nonnegative(),
+  /** 0 to 100. */
+  estimatedWorkload: z.number().min(0).max(100),
+  workloadLevel: z.enum(WORKLOAD_LEVELS),
+  updatedAt: z.number().int().nonnegative(),
+  /**
+   * observed: every count comes from explicit start and end events. estimated: something had to
+   * be assumed. unknown: nothing has been observed about this agent, so there is no value.
+   */
+  confidence: z.enum(["observed", "estimated", "unknown"]),
+});
+
 export const SettingsSchema = z.object({
   /** Events older than this are deleted. */
   retentionDays: z.number().int().min(1).max(365),
@@ -68,6 +106,7 @@ export const SettingsSchema = z.object({
   storeEventDetails: z.boolean(),
   /** How long a discovered agent stays in the office after it goes offline. */
   discoveredAgentTtlSeconds: z.number().int().min(10).max(86_400),
+  workload: WorkloadConfigSchema,
 });
 
 export const DEFAULT_SETTINGS: z.infer<typeof SettingsSchema> = {
@@ -75,6 +114,13 @@ export const DEFAULT_SETTINGS: z.infer<typeof SettingsSchema> = {
   maxEvents: 50_000,
   storeEventDetails: true,
   discoveredAgentTtlSeconds: 120,
+  workload: {
+    taskWeight: 30,
+    toolWeight: 10,
+    pendingWeight: 5,
+    thresholds: { low: 1, moderate: 31, high: 61, overloaded: 86 },
+    sampleIntervalSeconds: 300,
+  },
 };
 
 export const EventQuerySchema = z.object({

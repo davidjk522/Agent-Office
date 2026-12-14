@@ -1,10 +1,18 @@
 import { Container, Graphics, Rectangle, Sprite, Text } from "pixi.js";
 import type { CharacterView } from "@agent-office/core";
-import { TILE_SIZE, type Agent } from "@agent-office/shared";
+import { TILE_SIZE, type Agent, type AgentWorkload, type WorkloadLevel } from "@agent-office/shared";
 import type { SpriteAtlas } from "../assets/atlas";
 
 const SPRITE_HEIGHT = 24;
 const HIGHLIGHT = 0xffe066;
+const GAUGE_WIDTH = 14;
+const LEVEL_COLORS: Record<WorkloadLevel, number> = {
+  idle: 0x9aa5b1,
+  low: 0x4fc36b,
+  moderate: 0xf2c14e,
+  high: 0xf08a3c,
+  overloaded: 0xe5534b,
+};
 
 /** One agent in the office: body sprite, status dot, action bubble, selection marker and name tag. */
 export class CharacterSprite extends Container {
@@ -15,6 +23,13 @@ export class CharacterSprite extends Container {
   private readonly actionIcon = new Sprite();
   private readonly marker = new Graphics();
   private readonly nameTag = new Container();
+  private readonly gauge = new Graphics();
+  private readonly gaugeText = new Text({
+    text: "",
+    style: { fontFamily: "Consolas, 'Cascadia Mono', monospace", fontSize: 5, fontWeight: "700", fill: 0xfff8e7 },
+    resolution: 6,
+  });
+  private gaugeKey = "";
   private readonly phase: number;
   private bodyKey = "";
   private statusKey = "";
@@ -62,7 +77,11 @@ export class CharacterSprite extends Container {
 
     this.nameTag.visible = false;
 
-    this.addChild(this.marker, this.body, this.statusIcon, this.actionIcon, this.nameTag);
+    this.gauge.visible = false;
+    this.gaugeText.visible = false;
+    this.gaugeText.anchor.set(0, 0.5);
+    this.gaugeText.position.set(GAUGE_WIDTH / 2 + 3, -SPRITE_HEIGHT - 2.5);
+    this.addChild(this.marker, this.body, this.statusIcon, this.gauge, this.gaugeText, this.actionIcon, this.nameTag);
 
     this.eventMode = "static";
     this.cursor = "pointer";
@@ -75,9 +94,29 @@ export class CharacterSprite extends Container {
     this.agent = agent;
   }
 
-  /** A second line for the hover tag, for example the agent's workload. */
-  setDetail(detail: string): void {
-    this.detail = detail;
+  /**
+   * Shows the agent's workload as a small bar above its head. An unknown workload shows no bar:
+   * there is no value to draw. The hover tag always says what is known.
+   */
+  setWorkload(workload: AgentWorkload | undefined, showGauge: boolean): void {
+    const known = workload !== undefined && workload.confidence !== "unknown";
+    this.detail = known
+      ? `Load ${workload.estimatedWorkload}%: ${workload.activeTaskCount} running, ${workload.pendingTaskCount} waiting, ${workload.activeToolCount} tools`
+      : "Load unknown: nothing observed yet";
+
+    const key = known && showGauge ? `${workload.estimatedWorkload}|${workload.workloadLevel}` : "";
+    if (key === this.gaugeKey) return;
+    this.gaugeKey = key;
+    this.gauge.clear();
+    this.gauge.visible = this.gaugeText.visible = key !== "";
+    if (!known || key === "") return;
+
+    const left = -GAUGE_WIDTH / 2 - 1;
+    const top = -SPRITE_HEIGHT - 5;
+    this.gauge.rect(left, top, GAUGE_WIDTH + 2, 5).fill(0x2c2630).rect(left + 1, top + 1, GAUGE_WIDTH, 3).fill(0x554d6b);
+    const filled = Math.round((GAUGE_WIDTH * workload.estimatedWorkload) / 100);
+    if (filled > 0) this.gauge.rect(left + 1, top + 1, filled, 3).fill(LEVEL_COLORS[workload.workloadLevel]);
+    this.gaugeText.text = `${workload.estimatedWorkload}%`;
   }
 
   setSelected(selected: boolean): void {
@@ -133,7 +172,8 @@ export class CharacterSprite extends Container {
       this.actionIcon.visible = icon !== null;
       if (icon) this.actionIcon.texture = icon;
     }
-    this.actionIcon.y = -SPRITE_HEIGHT + dy - (beat(400) === 0 ? 1 : 0);
+    // The action bubble sits above the workload bar when there is one.
+    this.actionIcon.y = -SPRITE_HEIGHT + dy - (beat(400) === 0 ? 1 : 0) - (this.gauge.visible ? 6 : 0);
   }
 
   private renderNameTag(): void {

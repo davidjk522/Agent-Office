@@ -584,6 +584,91 @@ button.link {
   width: auto;
 }
 
+.swatch.load {
+  border-top: 4px solid #4fc36b;
+}
+
+.gauge {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.gauge-bar {
+  flex: 1;
+  height: 10px;
+  border: 2px solid var(--ink);
+  background: #554d6b;
+}
+
+.gauge-bar > span {
+  display: block;
+  height: 100%;
+  background: #9aa5b1;
+}
+
+.level-low .gauge-bar > span {
+  background: #4fc36b;
+}
+
+.level-moderate .gauge-bar > span {
+  background: #f2c14e;
+}
+
+.level-high .gauge-bar > span {
+  background: #f08a3c;
+}
+
+.level-overloaded .gauge-bar > span {
+  background: #e5534b;
+}
+
+.gauge.unknown {
+  color: var(--muted);
+}
+
+.history-chart {
+  margin: 0;
+}
+
+.history-chart svg {
+  display: block;
+  width: 100%;
+  border: 2px solid var(--ink);
+  background: #272334;
+}
+
+.history-chart polyline {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+
+.history-chart .grid {
+  stroke: var(--line);
+  stroke-width: 0.5;
+}
+
+.history-chart figcaption {
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.distribution {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.distribution li {
+  display: grid;
+  grid-template-columns: 84px 1fr 20px;
+  gap: 8px;
+  align-items: center;
+}
+
 .context-menu {
   position: fixed;
   z-index: 20;

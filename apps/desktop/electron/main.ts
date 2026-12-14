@@ -64,6 +64,7 @@ function registerIpc(officeHost: OfficeHost): void {
   handle(CHANNELS.queryEvents, [], (payload) => officeHost.engine.queryEvents(payload));
   handle(CHANNELS.mock, { running: false }, (payload) => officeHost.mockControl(payload));
   handle(CHANNELS.control, { status: "failed", message: "Untrusted sender." }, (payload) => officeHost.control.request(payload));
+  handle(CHANNELS.workloadHistory, [], (payload) => officeHost.engine.workloadHistory(payload));
   ipcMain.handle(CHANNELS.stats, (event) => {
     if (!trusted(event)) throw new Error("Untrusted sender.");
     return officeHost.engine.stats();

@@ -1,3 +1,4 @@
+import type { WorkloadSample } from "./workload";
 import type {
   AgentConnection,
   AgentEvent,
@@ -32,6 +33,10 @@ export interface EngineStorage {
   /** Tasks the user assigned to agents from Agent Office. */
   loadUserTasks(): UserTask[];
   saveUserTasks(tasks: readonly UserTask[]): void;
+  appendWorkloadSamples(samples: readonly WorkloadSample[]): void;
+  /** Samples of one agent at or after `since`, oldest first. */
+  queryWorkloadSamples(agentId: string, since: number): WorkloadSample[];
+  pruneWorkloadSamples(olderThan: number): void;
 }
 
 /** Keeps everything in memory. Used in tests and when the database cannot be opened. */
@@ -41,6 +46,19 @@ export class MemoryStorage implements EngineStorage {
   private settings: Partial<Settings> = {};
   private events: AgentEvent[] = [];
   private userTasks: UserTask[] = [];
+  private workloadSamples: WorkloadSample[] = [];
+
+  appendWorkloadSamples(samples: readonly WorkloadSample[]): void {
+    this.workloadSamples.push(...samples);
+  }
+
+  queryWorkloadSamples(agentId: string, since: number): WorkloadSample[] {
+    return this.workloadSamples.filter((sample) => sample.agentId === agentId && sample.timestamp >= since);
+  }
+
+  pruneWorkloadSamples(olderThan: number): void {
+    this.workloadSamples = this.workloadSamples.filter((sample) => sample.timestamp >= olderThan);
+  }
 
   loadUserTasks(): UserTask[] {
     return structuredClone(this.userTasks);

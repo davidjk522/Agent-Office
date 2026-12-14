@@ -3,6 +3,7 @@ export * from "./storage";
 export * from "./engine";
 export * from "./control/agentControl";
 export * from "./stats";
+export * from "./workload";
 export * from "./agents/agentConfig";
 export * from "./agents/agentState";
 export * from "./agents/validateAgents";

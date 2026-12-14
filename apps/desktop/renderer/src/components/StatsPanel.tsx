@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { AgentStats, StatsReport } from "@agent-office/core";
 import { useOfficeStore } from "../store/officeStore";
+import { CompanyDashboard } from "./CompanyDashboard";
 import { nameResolver } from "./FeedPanel";
 
 function duration(ms: number): string {
@@ -78,6 +79,7 @@ export function StatsPanel() {
 
   return (
     <div className="stack" data-testid="stats">
+      <CompanyDashboard />
       <section className="stack">
         <div className="row spread">
           <h2>Statistics</h2>

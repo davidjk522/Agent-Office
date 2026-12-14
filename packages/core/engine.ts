@@ -13,6 +13,7 @@ import {
   type AgentConnection,
   type AgentEvent,
   type AgentSession,
+  type AgentWorkload,
   type CharacterState,
   type DiscoveredAgent,
   type EventQuery,
@@ -42,6 +43,7 @@ import {
 } from "./office/editOffice";
 import { generateOffice } from "./office/generateOffice";
 import { computeStats, type StatsReport } from "./stats";
+import { WorkloadSampler, WorkloadTracker, type WorkloadSample } from "./workload";
 import type { EngineStorage } from "./storage";
 
 export type ActionResult = { ok: true } | { ok: false; errors: string[] };
@@ -53,6 +55,8 @@ export type EngineState = {
   sessions: AgentSession[];
   tasks: Task[];
   settings: Settings;
+  /** One entry per agent: its activity-based workload, or "unknown" when nothing was observed. */
+  workloads: AgentWorkload[];
   /** Problems found in the generated layout; empty for a healthy office. */
   layoutIssues: Issue[];
 };
@@ -116,6 +120,8 @@ export class OfficeEngine {
   private readonly connections = new Map<string, AgentConnection>();
   private readonly taskParticipants = new Map<string, Set<string>>();
   private dirty = false;
+  private readonly workload: WorkloadTracker;
+  private readonly sampler = new WorkloadSampler();
   private readonly stateListeners = new Set<(state: EngineState) => void>();
   private readonly eventListeners = new Set<(event: AgentEvent) => void>();
   private readonly errorListeners = new Set<(message: string) => void>();
@@ -123,7 +129,9 @@ export class OfficeEngine {
   constructor(
     private readonly storage: EngineStorage,
     private readonly now: () => number = Date.now,
-  ) {}
+  ) {
+    this.workload = new WorkloadTracker(now);
+  }
 
   /** Restores the saved team. Throws when the stored data cannot be read. */
   load(): void {
@@ -166,6 +174,7 @@ export class OfficeEngine {
       sessions: [...this.sessions.values()],
       tasks: [...this.tasks.values()],
       settings: this.settings,
+      workloads: this.agents.map((agent) => this.workload.workload(agent.id, this.settings.workload)),
       layoutIssues: this.layoutIssues,
     };
   }
@@ -301,6 +310,7 @@ export class OfficeEngine {
       payload: sanitizePayload(incoming.payload, this.settings.storeEventDetails),
     };
 
+    this.workload.handleEvent(event);
     if (agent) {
       this.trackSession(event, agent);
       this.trackTask(event, agent);
@@ -328,11 +338,40 @@ export class OfficeEngine {
     this.commit(next, "incremental");
   }
 
+  /** Tells the workload how many tasks the user assigned to each agent are still waiting to start. */
+  setAssignedPending(counts: ReadonlyMap<string, number>): void {
+    let changed = false;
+    for (const agent of this.agents) {
+      const before = this.workload.workload(agent.id, this.settings.workload).pendingTaskCount;
+      this.workload.setAssignedPending(agent.id, counts.get(agent.id) ?? 0);
+      changed ||= before !== this.workload.workload(agent.id, this.settings.workload).pendingTaskCount;
+    }
+    if (changed) this.emitState();
+  }
+
+  /** Writes workload values worth keeping to the history. Call every few seconds. */
+  sampleWorkload(): void {
+    const samples = this.sampler.sample(this.getState().workloads, this.now(), this.settings.workload.sampleIntervalSeconds * 1000);
+    if (samples.length > 0) this.guard(() => this.storage.appendWorkloadSamples(samples));
+  }
+
+  /** An agent's stored workload samples from the last `rangeMs`, oldest first. */
+  workloadHistory(agentId: unknown, rangeMs = 6 * 3_600_000): WorkloadSample[] {
+    if (typeof agentId !== "string") return [];
+    try {
+      return this.storage.queryWorkloadSamples(agentId, this.now() - rangeMs);
+    } catch (error) {
+      this.report(`The workload history could not be read: ${describe(error)}`);
+      return [];
+    }
+  }
+
   /** Applies the retention policy to the stored event history. */
   pruneEvents(): number {
     const olderThan = this.now() - this.settings.retentionDays * 86_400_000;
     let removed = 0;
     this.guard(() => {
+      this.storage.pruneWorkloadSamples(olderThan);
       removed = this.storage.pruneEvents(olderThan, this.settings.maxEvents);
     });
     return removed;
@@ -412,12 +451,18 @@ export class OfficeEngine {
     } catch (error) {
       return { ok: false, errors: [describe(error)] };
     }
+    const previousAgents = this.agents;
     this.agents = agents;
     this.office = result.office;
     this.characters = result.characters;
     this.layoutIssues = result.issues;
 
     const ids = new Set(agents.map((agent) => agent.id));
+    for (const agent of previousAgents) {
+      if (ids.has(agent.id)) continue;
+      this.workload.forget(agent.id);
+      this.sampler.forget(agent.id);
+    }
     for (const [id, connection] of this.connections) {
       if (!ids.has(connection.fromAgentId) || !ids.has(connection.toAgentId)) this.connections.delete(id);
     }

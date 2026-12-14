@@ -1,6 +1,7 @@
 import { useMemo, type ReactNode } from "react";
 import { useOfficeStore } from "../store/officeStore";
 import { AgentCommands } from "./AgentCommands";
+import { WorkloadSection } from "./WorkloadSection";
 import { EventRow, formatTime, nameResolver } from "./FeedPanel";
 
 const RECENT_EVENTS = 8;
@@ -104,6 +105,8 @@ export function InspectorPanel() {
           <Chips items={agent.tools} empty="None listed" />
         </Field>
       </dl>
+
+      <WorkloadSection agentId={agent.id} />
 
       <AgentCommands agentId={agent.id} />
 

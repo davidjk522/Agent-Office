@@ -204,11 +204,68 @@ function PrivacySection() {
   );
 }
 
+/** The numbers behind the workload gauge. */
+function WorkloadSettings() {
+  const config = useOfficeStore((state) => state.settings.workload);
+  const save = (change: Partial<typeof config>) =>
+    void useOfficeStore.getState().run({ type: "updateSettings", settings: { workload: { ...config, ...change } } });
+  const percent = (value: string) => Math.min(100, Math.max(0, Math.round(Number(value)) || 0));
+  const weight = (key: "taskWeight" | "toolWeight" | "pendingWeight", label: string) => (
+    <label className="inline-field">
+      {label}
+      <input type="number" min={0} max={100} aria-label={label} value={config[key]} onChange={(event) => save({ [key]: percent(event.target.value) })} />
+    </label>
+  );
+  const threshold = (key: keyof typeof config.thresholds, label: string) => (
+    <label className="inline-field">
+      {label} from
+      <input
+        type="number"
+        min={0}
+        max={100}
+        aria-label={`${label} threshold`}
+        value={config.thresholds[key]}
+        onChange={(event) => save({ thresholds: { ...config.thresholds, [key]: percent(event.target.value) } })}
+      />
+      %
+    </label>
+  );
+
+  return (
+    <section className="stack">
+      <h2>Workload scoring</h2>
+      <p className="hint">
+        Workload = running tasks x task points + running tool calls x tool points + waiting tasks x waiting points,
+        capped at 100. It is an estimate from observed activity, not a measurement of CPU, memory or tokens.
+      </p>
+      {weight("taskWeight", "Points per running task")}
+      {weight("toolWeight", "Points per running tool call")}
+      {weight("pendingWeight", "Points per waiting task")}
+      {threshold("low", "Low")}
+      {threshold("moderate", "Moderate")}
+      {threshold("high", "High")}
+      {threshold("overloaded", "Overloaded")}
+      <label className="inline-field">
+        Record history at least every
+        <input
+          type="number"
+          min={15}
+          max={3600}
+          value={config.sampleIntervalSeconds}
+          onChange={(event) => save({ sampleIntervalSeconds: Math.min(3600, Math.max(15, Math.round(Number(event.target.value)) || 15)) })}
+        />
+        seconds
+      </label>
+    </section>
+  );
+}
+
 export function SetupPanel() {
   return (
     <div className="stack">
       <IntegrationSection />
       <MockSection />
+      <WorkloadSettings />
       <PrivacySection />
     </div>
   );

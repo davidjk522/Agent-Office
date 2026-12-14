@@ -16,6 +16,7 @@ const api: PreloadApi = {
   stats: () => ipcRenderer.invoke(CHANNELS.stats),
   control: (request) => ipcRenderer.invoke(CHANNELS.control, request),
   onControl: (listener) => subscribe(CHANNELS.controlState, listener),
+  workloadHistory: (agentId) => ipcRenderer.invoke(CHANNELS.workloadHistory, agentId),
   onState: (listener) => subscribe(CHANNELS.state, listener),
   onEvents: (listener) => subscribe(CHANNELS.events, listener),
   onNotice: (listener) => subscribe(CHANNELS.notice, listener),

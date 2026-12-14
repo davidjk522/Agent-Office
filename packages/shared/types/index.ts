@@ -20,10 +20,12 @@ import type {
   AgentEventSchema,
   AgentEventTypeSchema,
   AgentSessionSchema,
+  AgentWorkloadSchema,
   DiscoveredAgentSchema,
   EventQuerySchema,
   SettingsSchema,
   TaskSchema,
+  WorkloadConfigSchema,
 } from "../schemas/event";
 import type {
   BoundsSchema,
@@ -56,6 +58,9 @@ export type AgentSession = z.infer<typeof AgentSessionSchema>;
 export type AgentConnection = z.infer<typeof AgentConnectionSchema>;
 export type Task = z.infer<typeof TaskSchema>;
 export type Settings = z.infer<typeof SettingsSchema>;
+export type WorkloadConfig = z.infer<typeof WorkloadConfigSchema>;
+export type AgentWorkload = z.infer<typeof AgentWorkloadSchema>;
+export type WorkloadLevel = AgentWorkload["workloadLevel"];
 export type EventQuery = z.infer<typeof EventQuerySchema>;
 export type DiscoveredAgent = z.infer<typeof DiscoveredAgentSchema>;
 

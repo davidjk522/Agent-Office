@@ -1,11 +1,12 @@
 import { create } from "zustand";
-import type { ActionResult, ControlState, EngineCommand, EngineState, Issue, StatsReport } from "@agent-office/core";
+import type { ActionResult, ControlState, EngineCommand, EngineState, Issue, StatsReport, WorkloadSample } from "@agent-office/core";
 import {
   DEFAULT_SETTINGS,
   type Agent,
   type AgentConnection,
   type AgentEvent,
   type AgentSession,
+  type AgentWorkload,
   type CommandResult,
   type FurnitureRotation,
   type FurnitureType,
@@ -78,6 +79,10 @@ type OfficeState = {
   showLinks: boolean;
   /** Draw the organizational hierarchy between desks. */
   showHierarchy: boolean;
+  /** Each agent's activity-based workload, by agent id. */
+  workloads: ReadonlyMap<string, AgentWorkload>;
+  /** Draw workload bars above the characters. */
+  showWorkload: boolean;
   build: BuildState;
   /** User tasks, commands and what each agent's integration can do. */
   control: ControlState;
@@ -97,6 +102,7 @@ type OfficeState = {
   mock(command: MockCommand): Promise<void>;
   claude(action: IntegrationCommand["action"]): Promise<ClaudeStatus | null>;
   loadStats(): Promise<StatsReport | null>;
+  loadWorkloadHistory(agentId: string): Promise<WorkloadSample[]>;
   /** Replays stored events from the last `rangeMs` (everything when null). Returns a message when there is nothing to replay. */
   startReplay(rangeMs: number | null): Promise<string | null>;
   stopReplay(): void;
@@ -134,6 +140,7 @@ export const useOfficeStore = create<OfficeState>((set, get) => {
       sessions: update.sessions,
       tasks: update.tasks,
       settings: update.settings,
+      workloads: new Map(update.workloads.map((workload) => [workload.agentId, workload])),
       layoutIssues: update.layoutIssues,
       selectedAgentId: update.agents.some((agent) => agent.id === selectedAgentId) ? selectedAgentId : null,
       selectedAgentIds: get().selectedAgentIds.filter((id) => update.agents.some((agent) => agent.id === id)),
@@ -172,6 +179,8 @@ export const useOfficeStore = create<OfficeState>((set, get) => {
     contextMenu: null,
     showLinks: true,
     showHierarchy: false,
+    workloads: new Map(),
+    showWorkload: true,
     build: { active: false, tool: "select", furnitureType: "plant", rotation: 0, roomCategory: "general", selection: null, message: null },
     replay: null,
     control: { tasks: [], commands: [], capabilities: {} },
@@ -239,6 +248,14 @@ export const useOfficeStore = create<OfficeState>((set, get) => {
       } catch (error) {
         set({ notice: describe(error) });
         return null;
+      }
+    },
+
+    async loadWorkloadHistory(agentId) {
+      try {
+        return (await window.agentOffice?.workloadHistory(agentId)) ?? [];
+      } catch {
+        return [];
       }
     },
 

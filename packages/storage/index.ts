@@ -13,7 +13,7 @@ import {
   type Settings,
   type UserTask,
 } from "@agent-office/shared";
-import type { EngineStorage, RuntimeRecords } from "@agent-office/core";
+import type { EngineStorage, RuntimeRecords, WorkloadSample } from "@agent-office/core";
 
 const SCHEMA_VERSION = 3;
 
@@ -140,6 +140,13 @@ CREATE TABLE IF NOT EXISTS user_tasks (
   started_at INTEGER,
   completed_at INTEGER
 );
+CREATE TABLE IF NOT EXISTS workload_history (
+  agent_id TEXT NOT NULL,
+  timestamp INTEGER NOT NULL,
+  workload INTEGER NOT NULL,
+  level TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS workload_history_agent ON workload_history (agent_id, timestamp);
 CREATE TABLE IF NOT EXISTS connections (
   id TEXT PRIMARY KEY,
   from_agent_id TEXT NOT NULL,
@@ -466,6 +473,30 @@ export class OfficeStore implements EngineStorage {
         insertConnection.run(c.id, c.fromAgentId, c.toAgentId, c.type, c.lastInteractionAt ?? null, c.interactionCount ?? null);
       }
     });
+  }
+
+  appendWorkloadSamples(samples: readonly WorkloadSample[]): void {
+    if (samples.length === 0) return;
+    const insert = this.db.prepare("INSERT INTO workload_history (agent_id, timestamp, workload, level) VALUES (?, ?, ?, ?)");
+    this.transaction(() => {
+      for (const sample of samples) insert.run(sample.agentId, sample.timestamp, sample.workload, sample.level);
+    });
+  }
+
+  queryWorkloadSamples(agentId: string, since: number): WorkloadSample[] {
+    const rows = this.db
+      .prepare("SELECT * FROM workload_history WHERE agent_id = ? AND timestamp >= ? ORDER BY timestamp, rowid")
+      .all(agentId, since) as Row[];
+    return rows.map((row) => ({
+      agentId,
+      timestamp: Number(row.timestamp),
+      workload: Number(row.workload),
+      level: text(row.level) as WorkloadSample["level"],
+    }));
+  }
+
+  pruneWorkloadSamples(olderThan: number): void {
+    this.db.prepare("DELETE FROM workload_history WHERE timestamp < ?").run(olderThan);
   }
 
   loadUserTasks(): UserTask[] {

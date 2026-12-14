@@ -27,6 +27,7 @@ declare global {
 export function OfficeView({ rightInset }: { rightInset: number }) {
   const showLinks = useOfficeStore((state) => state.showLinks);
   const showHierarchy = useOfficeStore((state) => state.showHierarchy);
+  const showWorkload = useOfficeStore((state) => state.showWorkload);
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<OfficeCanvas | null>(null);
   const insetRef = useRef(rightInset);
@@ -68,11 +69,12 @@ export function OfficeView({ rightInset }: { rightInset: number }) {
       canvas.setRightInset(insetRef.current);
 
       const sync = () => {
-        const { office, agents, selectedAgentIds, showLinks, showHierarchy, build } = useOfficeStore.getState();
+        const { office, agents, selectedAgentIds, showLinks, showHierarchy, build, workloads, showWorkload } = useOfficeStore.getState();
         canvas.setBuildMode(build.active);
         canvas.setOverlay({ links: showLinks, hierarchy: showHierarchy });
         canvas.setOffice(office);
         canvas.setAgents(agents);
+        canvas.setWorkloads(workloads, showWorkload);
         canvas.setSelected(selectedAgentIds);
       };
       sync();
@@ -130,6 +132,15 @@ export function OfficeView({ rightInset }: { rightInset: number }) {
           onClick={() => useOfficeStore.setState({ showHierarchy: !showHierarchy })}
         >
           <span className="swatch org" /> Hierarchy
+        </button>
+        <button
+          type="button"
+          className={showWorkload ? "toggle on" : "toggle"}
+          aria-pressed={showWorkload}
+          title="Show each agent's estimated workload above its character"
+          onClick={() => useOfficeStore.setState({ showWorkload: !showWorkload })}
+        >
+          <span className="swatch load" /> Workload
         </button>
       </div>
     </>
