@@ -1,0 +1,9 @@
+---
+import { SITE } from 'astrowind:config';
+import mark from '~/assets/favicons/favicon.svg';
+---
+
+<span class="self-center ml-2 flex items-center gap-2 font-heading text-lg whitespace-nowrap text-heading">
+  <img src={mark.src} alt="" width="28" height="28" style="image-rendering: pixelated" />
+  {SITE?.name}
+</span>

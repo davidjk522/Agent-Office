@@ -1,0 +1,28 @@
+---
+// The colors are those of the app itself (apps/desktop/renderer/src/styles.css). The site is dark only.
+// Fonts come from `fonts` in astro.config.ts.
+---
+
+<style is:inline>
+  :root,
+  .dark {
+    --aw-font-sans: var(--font-body);
+    --aw-font-serif: var(--font-body);
+    --aw-font-heading: var(--font-pixel);
+
+    --aw-color-primary: #ffe066;
+    --aw-color-secondary: #ffeb99;
+    --aw-color-accent: #7ee08a;
+
+    --aw-color-text-heading: #fff8e7;
+    --aw-color-text-default: #fff8e7;
+    --aw-color-text-muted: #c6bfd3;
+    --aw-color-bg-page: #23202e;
+    --aw-color-bg-page-dark: #1b1824;
+
+    ::selection {
+      background-color: #ffe066;
+      color: #2c2630;
+    }
+  }
+</style>

@@ -470,6 +470,7 @@ npm run test:e2e   # builds, then drives the real Electron app with Playwright
 | `apps/desktop/renderer` | React UI and the PixiJS game view (`src/game`) |
 | `apps/vscode-extension` | VS Code extension |
 | `tests` | Unit tests and the Electron end-to-end tests |
+| `website` | The homepage, published to GitHub Pages |
 | `assets` | Reserved for real sprite sheets; see `assets/README.md` |
 
 Architecture decisions are recorded in [docs/DECISIONS.md](docs/DECISIONS.md).

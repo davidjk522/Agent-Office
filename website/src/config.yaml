@@ -1,0 +1,69 @@
+site:
+  name: Agent Office
+  site: 'https://davidjk522.github.io'
+  base: '/Agent-Office'
+  trailingSlash: true
+
+
+# Default SEO metadata
+metadata:
+  title:
+    default: Agent Office
+    template: '%s — Agent Office'
+  description: AI 에이전트 팀이 일하는 모습을 2D 픽셀 오피스로 보여주는 데스크톱 앱입니다. 내 컴퓨터에서만 동작합니다.
+  robots:
+    index: true
+    follow: true
+  openGraph:
+    site_name: Agent Office
+    images:
+      - url: '~/assets/images/default.png'
+        width: 1200
+        height: 628
+    type: website
+  twitter:
+    cardType: summary_large_image
+
+i18n:
+  language: ko
+  textDirection: ltr
+
+apps:
+  blog:
+    isEnabled: false
+    postsPerPage: 8
+
+    post:
+      isEnabled: true
+      permalink: '/%slug%' # Variables: %slug%, %year%, %month%, %day%, %hour%, %minute%, %second%, %category%
+      robots:
+        index: true
+
+    list:
+      isEnabled: true
+      pathname: 'blog' # Blog main path, you can change this to "articles" (/articles)
+      robots:
+        index: true
+
+    category:
+      isEnabled: true
+      pathname: 'category' # Category main path /category/some-category, you can change this to "group" (/group/some-category)
+      robots:
+        index: true
+
+    tag:
+      isEnabled: true
+      pathname: 'tag' # Tag main path /tag/some-tag, you can change this to "topics" (/topics/some-category)
+      robots:
+        index: false
+
+    isRelatedPostsEnabled: true
+    relatedPostsCount: 4
+
+analytics:
+  vendors:
+    googleAnalytics:
+      id: null # or "G-XXXXXXXXXX"
+
+ui:
+  theme: 'dark:only' # Values: "system" | "light" | "dark" | "light:only" | "dark:only"
