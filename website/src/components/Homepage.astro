@@ -1,0 +1,127 @@
+---
+import Layout from '~/layouts/PageLayout.astro';
+import Hero from '~/components/widgets/Hero.astro';
+import Features from '~/components/widgets/Features.astro';
+import FeatureTabs from '~/components/widgets/FeatureTabs.astro';
+import Steps from '~/components/widgets/Steps.astro';
+import Content from '~/components/widgets/Content.astro';
+import QuickStart from '~/components/widgets/QuickStart.astro';
+import FAQs from '~/components/widgets/FAQs.astro';
+import { HOME, texts, type Language } from '~/i18n';
+import { getAsset, getCanonical, getPermalink } from '~/utils/permalinks';
+import { REPOSITORY } from '~/navigation';
+
+// The homepage in one language. The words are in src/i18n; icons and images are matched to them by position.
+export interface Props {
+  language: Language;
+}
+
+const { language } = Astro.props;
+const text = texts[language];
+
+const metadata = {
+  title: text.title,
+  description: text.description,
+  ignoreTitleTemplate: true,
+  openGraph: { locale: language === 'ko' ? 'ko_KR' : 'en_US' },
+};
+const featureIcons = ['building', 'arrows-exchange', 'alert-square', 'chart-bar', 'elevator', 'history'];
+const characterTabs = [
+  { icon: 'mood-smile', image: 'claude-panel' },
+  { icon: 'user', image: 'classic-panel' },
+  { icon: 'photo', image: 'studio' },
+  { icon: 'users', image: 'friends-panel' },
+];
+const stepIcons = ['folder', 'player-play', 'armchair'];
+const startIcons = ['users-plus', 'walk', 'plug'];
+const withIcons = <T,>(items: T[], icons: string[]) =>
+  items.map((item, index) => ({ ...item, icon: `tabler:${icons[index]}` }));
+---
+
+<Layout metadata={metadata} language={language}>
+  <Fragment slot="head">
+    {
+      (Object.keys(HOME) as Language[]).map((other) => (
+        <link rel="alternate" hreflang={other} href={String(getCanonical(getPermalink(HOME[other])))} />
+      ))
+    }
+  </Fragment>
+
+  <Hero
+    title={text.hero.title}
+    subtitle={text.hero.subtitle}
+    actions={[
+      { variant: 'primary', text: text.menu.start, href: '#start' },
+      { text: text.hero.repository, href: REPOSITORY, icon: 'tabler:brand-github' },
+    ]}
+  >
+    <Fragment slot="image">
+      <video
+        class="pixel-frame w-full"
+        width="1344"
+        height="820"
+        poster={getAsset('/video/office.jpg')}
+        autoplay
+        muted
+        loop
+        playsinline
+        controls
+        aria-label={text.hero.video}
+      >
+        <source src={getAsset('/video/office.webm')} type="video/webm" />
+      </video>
+      <p class="mt-6 text-center text-sm text-muted">{text.hero.caption}</p>
+    </Fragment>
+  </Hero>
+
+  <Features
+    id="features"
+    title={text.features.title}
+    subtitle={text.features.subtitle}
+    items={withIcons(text.features.items, featureIcons)}
+  />
+
+  <FeatureTabs
+    id="characters"
+    title={text.characters.title}
+    subtitle={text.characters.subtitle}
+    items={text.characters.items.map(({ title, description, imageAlt }, index) => ({
+      title,
+      description,
+      icon: `tabler:${characterTabs[index].icon}`,
+      image: { src: `~/assets/images/${characterTabs[index].image}.png`, alt: imageAlt },
+    }))}
+  />
+
+  <Steps
+    id="claude-code"
+    title={text.claudeCode.title}
+    subtitle={text.claudeCode.subtitle}
+    items={withIcons(text.claudeCode.items, stepIcons)}
+  />
+
+  <Content
+    title={text.numbers.title}
+    classes={{ headline: { title: 'text-3xl md:text-4xl' } }}
+    items={text.numbers.items}
+    image={{ src: '~/assets/images/stats.png', alt: text.numbers.imageAlt, aspect: 'auto' }}
+  />
+
+  <QuickStart
+    id="start"
+    title={text.start.title}
+    subtitle={text.start.subtitle}
+    copyLabel={text.start.copy}
+    copiedLabel={text.start.copied}
+    commands={[
+      'git clone https://github.com/davidjk522/Agent-Office.git',
+      'cd Agent-Office',
+      'npm install',
+      'npm run build',
+      'npm start',
+    ]}
+    items={withIcons(text.start.items, startIcons)}
+  />
+
+  <FAQs id="faq" title={text.faq.title} items={text.faq.items} />
+</Layout>

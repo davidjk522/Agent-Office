@@ -1,6 +1,7 @@
 {
   "name": "agent-office",
   "version": "0.1.0",
+  "license": "MIT",
   "private": true,
   "description": "Interactive 2D office simulation that visualizes AI agent teams.",
   "workspaces": [

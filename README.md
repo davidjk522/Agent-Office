@@ -535,3 +535,8 @@ Architecture decisions are recorded in [docs/DECISIONS.md](docs/DECISIONS.md).
   backgrounds work best; a busy photo needs a box per character and may keep some background. The
   side and back views are derived from the front, so details such as a tail are not added.
 - SQLite uses Node's built-in `node:sqlite`, which Node still marks as experimental.
+
+## License
+
+[MIT](LICENSE). The homepage in `website` is based on the AstroWind template, also MIT
+(`website/LICENSE.md`).

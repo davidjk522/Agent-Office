@@ -3,6 +3,7 @@
   "displayName": "Agent Office",
   "description": "Reports workspace activity to the local Agent Office app and offers its MCP reporting tools to agents.",
   "version": "0.1.0",
+  "license": "MIT",
   "private": true,
   "publisher": "agent-office",
   "engines": {

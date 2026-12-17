@@ -10,7 +10,8 @@ npm run dev       # http://localhost:4321/Agent-Office/
 npm run build
 ```
 
-- Text and sections: `src/pages/index.astro`. Menu and footer: `src/navigation.ts`.
+- Text: `src/i18n/ko.ts` (shown at `/`) and `src/i18n/en.ts` (shown at `/en/`). Change both.
+- Sections: `src/components/Homepage.astro`. Menu and footer: `src/navigation.ts`.
 - Colors: `src/components/CustomStyles.astro` and `src/assets/styles/tailwind.css`.
 - Screenshots: `src/assets/images`. The video and its first frame: `public/video`.
 
