@@ -20,4 +20,9 @@ export async function buildMcpServer(outfile = path.join(here, "dist/agent-offic
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   await buildMcpServer();
+  await build({
+    entryPoints: [path.join(here, "managed.ts")],
+    outfile: path.join(here, "dist/agent-office-run.cjs"),
+    bundle: true, platform: "node", format: "cjs", target: "node22",
+  });
 }

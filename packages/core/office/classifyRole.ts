@@ -10,7 +10,7 @@ export type RoleClassification = {
 };
 
 function matchText(text: string): { category: WorkCategory; keyword: string } | undefined {
-  const words = text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const words = text.toLowerCase().split(/[^a-z0-9가-힣]+/).filter(Boolean);
   for (const [category, keywords] of ROLE_KEYWORDS) {
     for (const keyword of keywords) {
       if (words.some((word) => word.startsWith(keyword))) return { category, keyword };

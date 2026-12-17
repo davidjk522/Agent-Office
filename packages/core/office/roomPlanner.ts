@@ -88,6 +88,9 @@ export function planMeetingRoom(seats: number): RoomPlan {
     furniture.push({ type: "chair", x: 3 + i, y: 5, width: 1, height: 1, solid: false });
   }
   furniture.push({ type: "whiteboard", x: 1, y: 1, width: 2, height: 1, solid: true });
+  furniture.push({ type: "coffee", x: innerWidth, y: innerHeight, width: 1, height: 1, solid: true });
+  // The shared machinery stands against the wall by the door, clear of the door itself.
+  furniture.push({ type: "conveyor", x: 1, y: innerHeight, width: 3, height: 1, solid: true });
   furniture.push({ type: "plant", x: innerWidth, y: 1, width: 1, height: 1, solid: true });
 
   const width = innerWidth + 2;

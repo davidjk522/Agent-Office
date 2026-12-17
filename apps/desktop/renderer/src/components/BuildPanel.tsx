@@ -15,7 +15,8 @@ const WORK_CATEGORIES = ROOM_CATEGORIES.filter((category) => category !== "meeti
 export function BuildPanel() {
   const build = useOfficeStore((state) => state.build);
   const office = useOfficeStore((state) => state.office);
-  const agents = useOfficeStore((state) => state.agents);
+  const unlocked = useOfficeStore((state) => state.unlocked);
+  const agents = useOfficeStore((state) => state.floorAgents);
   const { setBuild, run } = useOfficeStore.getState();
   const apply = (command: EngineCommand) => void run(command).then((result) => setBuild({ message: result.ok ? null : result.errors.join(" ") }));
 
@@ -75,6 +76,7 @@ export function BuildPanel() {
                     <button
                       key={spec.type}
                       type="button"
+                      disabled={category === "Trophies" && !unlocked.some((type) => type === spec.type)}
                       aria-pressed={build.furnitureType === spec.type}
                       className={build.furnitureType === spec.type ? "selected" : ""}
                       title={`${spec.width} x ${spec.height} tiles${spec.solid ? "" : ", can be walked over"}`}

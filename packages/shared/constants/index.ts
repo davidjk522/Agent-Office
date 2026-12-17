@@ -57,6 +57,32 @@ export const AGENT_EVENT_TYPES = [
   "agent.status.changed",
   "turn.completed",
   "task.created",
+  "approval.required",
+  "approval.resolved",
+  "resource.updated",
+  "agent.paused",
+  "agent.resumed",
+  "git.commit",
+  "git.merge",
+  "git.conflict",
+  "git.resolved",
+  "handoff",
+  "whiteboard.updated",
+  "command.requested",
+  "file.lock.contended",
+  "file.lock.released",
+  "review.completed",
+  "pipeline.result",
+  "env.scan.updated",
+  "mail.received",
+  "mail.assigned",
+  "bug.spawned",
+  "bug.collab",
+  "bug.resolved",
+  "onboarding.completed",
+  "onboarding.skipped",
+  "telemetry.updated",
+  "briefing.ready",
 ] as const;
 
 export const EVENT_CONFIDENCES = ["observed", "inferred"] as const;
@@ -98,6 +124,11 @@ export const FURNITURE_TYPES = [
   "computer",
   "lamp",
   "rug",
+  "coffee",
+  "conveyor",
+  "gold-keyboard",
+  "safety-sign",
+  "monstera",
 ] as const;
 
 export const FURNITURE_ROTATIONS = [0, 90, 180, 270] as const;
@@ -116,6 +147,13 @@ export const CHARACTER_IDS = [
   "char-08",
 ] as const;
 
+/** Size of a character made from a picture, in its own pixels: twice as fine as the characters drawn in code. */
+export const CONCEPT_SPRITE_WIDTH = 32;
+export const CONCEPT_SPRITE_HEIGHT = 48;
+/** One per `CHARACTER_IDS` entry, so every agent already has a character in every concept. */
+export const MAX_CONCEPT_CHARACTERS = CHARACTER_IDS.length;
+export const MAX_CONCEPTS = 20;
+
 export const ROOM_NAMES: Record<(typeof ROOM_CATEGORIES)[number], string> = {
   management: "Manager Office",
   research: "Research Room",
@@ -133,9 +171,9 @@ export const ROOM_NAMES: Record<(typeof ROOM_CATEGORIES)[number], string> = {
 export const ROLE_KEYWORDS: ReadonlyArray<
   readonly [Exclude<(typeof ROOM_CATEGORIES)[number], "meeting" | "general">, readonly string[]]
 > = [
-  ["management", ["manager", "manage", "orchestrat", "coordinat", "lead", "planner", "supervisor"]],
-  ["research", ["research", "search", "analyst"]],
-  ["development", ["develop", "coder", "coding", "programmer", "engineer"]],
-  ["testing", ["tester", "qa", "test"]],
-  ["review", ["reviewer", "review", "auditor"]],
+  ["management", ["manager", "manage", "orchestrat", "coordinat", "lead", "planner", "supervisor", "관리자", "매니저", "팀장", "기획"]],
+  ["research", ["research", "search", "analyst", "연구", "조사", "분석", "리서치"]],
+  ["development", ["develop", "coder", "coding", "programmer", "engineer", "개발", "코딩", "프로그래머", "엔지니어"]],
+  ["testing", ["tester", "qa", "test", "테스트", "테스터", "품질"]],
+  ["review", ["reviewer", "review", "auditor", "리뷰", "검토"]],
 ];

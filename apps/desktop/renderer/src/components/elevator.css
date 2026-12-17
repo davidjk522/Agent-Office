@@ -1,0 +1,148 @@
+.elevator {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 58px;
+  padding: 6px;
+  border: 2px solid var(--ink);
+  background: linear-gradient(180deg, #4b4560, var(--panel));
+  box-shadow: 0 3px 0 rgb(0 0 0 / 30%);
+  transform: translateY(-50%);
+}
+
+.elevator-display {
+  display: grid;
+  justify-items: center;
+  padding: 3px 2px;
+  border: 2px solid var(--ink);
+  background: #14121b;
+  color: #ffb347;
+  text-align: center;
+}
+
+.elevator-display strong {
+  font-size: 15px;
+  letter-spacing: 1px;
+}
+
+.elevator-display span {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 9px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.elevator button {
+  position: relative;
+  min-width: 0;
+  padding: 4px 0;
+  border-radius: 50%/40%;
+}
+
+.elevator button.on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.elevator .alarm {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 9px;
+  height: 9px;
+  border: 1px solid var(--ink);
+  border-radius: 50%;
+  background: #ff4d4d;
+  animation: floor-alarm 0.8s steps(2) infinite;
+}
+
+.elevator button.alert {
+  border-color: #ff4d4d;
+}
+
+@keyframes floor-alarm {
+  50% {
+    background: #5a1f1f;
+    box-shadow: none;
+  }
+  0%, 100% {
+    box-shadow: 0 0 6px #ff4d4d;
+  }
+}
+
+.office-canvas.slide-up {
+  animation: floor-from-above 0.34s ease-out;
+}
+
+.office-canvas.slide-down {
+  animation: floor-from-below 0.34s ease-out;
+}
+
+@keyframes floor-from-above {
+  from {
+    transform: translateY(-100%);
+  }
+}
+
+@keyframes floor-from-below {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .office-canvas.slide-up,
+  .office-canvas.slide-down,
+  .elevator .alarm {
+    animation: none;
+  }
+}
+
+.floor-empty {
+  position: absolute;
+  left: 0;
+  bottom: 64px;
+  display: flex;
+  justify-content: center;
+  color: var(--text);
+  text-shadow: 0 1px 0 var(--ink);
+  pointer-events: none;
+}
+
+.floor-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.floor-list li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding: 4px 6px;
+  border: 2px solid var(--line);
+}
+
+.floor-list li.current {
+  border-color: var(--accent);
+}
+
+.floor-list span {
+  display: grid;
+  min-width: 0;
+}
+
+.floor-list small {
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

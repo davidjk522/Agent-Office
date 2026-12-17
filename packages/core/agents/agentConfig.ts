@@ -42,12 +42,13 @@ export function pickCharacterId(agentId: string): string {
  * observed about it yet.
  */
 export function buildAgent(input: ParsedAgentInput, now: number, existing?: Agent): Agent {
-  // A definition that states an appearance decides the color (including "no color").
-  const color = input.appearance ? input.appearance.color : existing?.appearance.color;
+  // A definition that states an appearance decides the color and the custom look (including "none").
+  const { color, custom } = input.appearance ?? existing?.appearance ?? {};
   return {
     id: input.id,
     name: input.name,
     role: input.role,
+    ...(input.jobDescription ? { jobDescription: input.jobDescription } : {}),
     source: input.source,
     ...(input.parentAgentId !== undefined ? { parentAgentId: input.parentAgentId } : {}),
     responsibilities: [...input.responsibilities],
@@ -58,6 +59,7 @@ export function buildAgent(input: ParsedAgentInput, now: number, existing?: Agen
       characterId:
         input.appearance?.characterId ?? existing?.appearance.characterId ?? pickCharacterId(input.id),
       ...(color !== undefined ? { color } : {}),
+      ...(custom !== undefined ? { custom: { ...custom } } : {}),
     },
     createdAt: existing?.createdAt ?? now,
     updatedAt: now,

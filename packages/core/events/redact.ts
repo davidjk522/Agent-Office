@@ -38,12 +38,21 @@ const STRUCTURAL_KEYS = new Set([
   "parentAgentId",
   "delegatedBy",
   "kind",
+  "loungeId",
+  "gated",
+  "skipped",
+  "verdict", "passCount", "failCount", "ownerAgentId", "running", "cleaned", "todoCount", "fixmeCount", "cleanliness", "stacks",
+  "bugId", "bugType", "occurrences", "onboarding", "readDocsCount", "sessionSource", "progressPercent", "date", "commits",
+  // Not `liveMetricLabel`: it is text taken from a command's output, and a key kept here is kept as any source sent it.
+  "totalCostUsd",
   "agentName",
   "agentRole",
   "status",
   "notificationType",
   "attribution",
   "simulated",
+  "requestId", "decision", "exitCode", "contextUsageRatio", "tokensUsedSession", "estimatedCostUsd", "risk", "participants", "pid", "messageHandoff",
+  "mailId", "delivered",
 ]);
 
 /**
@@ -54,7 +63,7 @@ export function sanitizePayload(payload: Record<string, unknown>, storeDetails: 
   const result: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(payload).slice(0, 40)) {
     if (!storeDetails && !STRUCTURAL_KEYS.has(key)) continue;
-    if (typeof value === "string") result[key] = redactText(value);
+    if (typeof value === "string") result[key] = redactText(value, ["stack", "diff", "error", "diffStat"].includes(key) ? 4000 : 300);
     else if (typeof value === "number" || typeof value === "boolean") result[key] = value;
     else if (Array.isArray(value)) {
       result[key] = value

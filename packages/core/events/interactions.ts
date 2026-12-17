@@ -19,6 +19,8 @@ export function interactionOf(event: AgentEvent): Interaction | null {
     from !== undefined && from !== to ? { from, to: [to], kind } : null;
 
   switch (event.type) {
+    case "handoff":
+      return p.messageHandoff ? null : between(agentId, text(p.toAgentId) ?? agentId, "delegates");
     case "agent.spawned":
       return between(text(p.parentAgentId), agentId, "delegates");
     case "task.started":

@@ -17,7 +17,7 @@ export function activate(context: vscode.ExtensionContext): void {
       id: randomUUID(),
       sessionId: vscode.env.sessionId,
       timestamp: Date.now(),
-      ...(vscode.workspace.name ? { workspace: vscode.workspace.name } : {}),
+      workspace: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? vscode.workspace.name,
     }),
   );
   client = reports;
@@ -53,6 +53,11 @@ export function activate(context: vscode.ExtensionContext): void {
 
   const mcpChanged = new vscode.EventEmitter<void>();
   context.subscriptions.push(
+    vscode.window.registerUriHandler({
+      async handleUri(uri) {
+        if (uri.path === "/terminal") await vscode.commands.executeCommand("workbench.action.terminal.focus");
+      },
+    }),
     status,
     mcpChanged,
     { dispose: () => collector?.dispose() },
@@ -84,6 +89,7 @@ export function activate(context: vscode.ExtensionContext): void {
             {
               AGENT_OFFICE_SOURCE: "copilot",
               AGENT_OFFICE_SESSION: vscode.env.sessionId,
+              AGENT_OFFICE_WORKSPACE: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? "",
               AGENT_OFFICE_HOME: path.dirname(connectionFile()),
               // The editor's own binary runs the script as plain Node.js.
               ELECTRON_RUN_AS_NODE: "1",

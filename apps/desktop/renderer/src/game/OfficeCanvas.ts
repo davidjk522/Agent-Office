@@ -1,15 +1,19 @@
 import "pixi.js/unsafe-eval";
 import { Application, Container, type FederatedPointerEvent } from "pixi.js";
-import type { CharacterView, OfficeEnvironment } from "@agent-office/core";
+import { budgetLevel, EMPTY_RACK, type CharacterView, type EngineState, type OfficeEnvironment } from "@agent-office/core";
 import { TILE_SIZE, type Agent, type AgentWorkload, type Bounds, type Office, type Point } from "@agent-office/shared";
 import type { SpriteAtlas } from "./assets/atlas";
+import { bugAt } from "./creatures";
 import type { Link } from "./links";
 import { OfficeScene } from "./scenes/OfficeScene";
+import { SignalsLayer } from "./SignalsLayer";
 
 export type OfficeCanvasOptions = {
   atlas: SpriteAtlas;
   /** Called when the user clicks a character, or the floor (null). `additive` is a Shift/Ctrl click. */
   onSelectAgent(agentId: string | null, additive: boolean): void;
+  interact(target: {kind: "agent"; agentId: string} | {kind: "board" | "budget" | "pipeline" | "rack"} | {kind: "bug"; bugId: string} | {kind: "mail"} | {kind: "briefing"}): void;
+  drop(agentId: string, action: "pause" | "resume", loungeId?: string): void;
   /** Called when the user drags a selection box (Shift + drag) around characters. */
   onSelectBox(agentIds: string[]): void;
   /** Called on a right click, with the character under the pointer if there is one. */
@@ -60,6 +64,8 @@ export class OfficeCanvas {
   private sceneSize = "";
   private drag: { pointerId: number; x: number; y: number; moved: boolean } | null = null;
   private suppressTap = false;
+  private grabbed: string | null = null;
+  private coffeeTitle = "";
   private buildMode = false;
   /** Pointer id of the gesture build mode is handling. */
   private buildDrag: number | null = null;
@@ -140,6 +146,29 @@ export class OfficeCanvas {
     for (const [id, sprite] of this.scene?.characters ?? []) sprite.setSelected(this.selected.has(id));
   }
 
+  setSignals(
+    state: Pick<EngineState, "signals" | "usage" | "settings" | "worktrees" | "locks" | "pipeline" | "interior"> & Partial<Pick<EngineState, "bugs" | "rack">>,
+    budget?: number, unreadMail = 0,
+  ): void {
+    if (!this.scene) return;
+    const effects = this.scene.signalLayer;
+    effects.signals = state.signals;
+    effects.locks = state.locks;
+    effects.pipeline = state.pipeline;
+    effects.interior = state.interior;
+    effects.bugs = state.bugs ?? [];
+    effects.rack = state.rack ?? EMPTY_RACK;
+    effects.unreadMail = unreadMail;
+    effects.conflicts = new Set(state.worktrees.filter((t) => t.conflict).map((t) => t.branch.slice(0, 80)));
+    effects.budget = budgetLevel(state.usage.cost, budget ?? state.settings.dailyBudgetUsd);
+    this.coffeeTitle = `Today: ${state.usage.tokens ?? "?"} tokens · $${state.usage.cost?.toFixed(3) ?? "?"} · ${effects.budget}`;
+  }
+
+  /** Whether today's report is waiting at the time clock by the entrance. */
+  setBriefingReady(ready: boolean): void {
+    if (this.scene) this.scene.signalLayer.briefingReady = ready;
+  }
+
   /** In build mode pointer gestures edit the layout; the camera still pans from empty floor. */
   setBuildMode(buildMode: boolean): void {
     if (buildMode === this.buildMode) return;
@@ -165,6 +194,20 @@ export class OfficeCanvas {
       width: room.bounds.width * scale,
       height: room.bounds.height * scale,
     };
+  }
+
+  /** The visible character under a point of the window, for something dropped on the office from outside the canvas. */
+  agentAtClient(clientX: number, clientY: number): string | null {
+    const point = this.worldPoint({ clientX, clientY });
+    let found: string | null = null;
+    let front = Number.NEGATIVE_INFINITY;
+    for (const [agentId, sprite] of this.scene?.characters ?? []) {
+      // A little wider than the sprite: a drop is less precise than a click. The character in front wins.
+      if (!sprite.visible || Math.abs(point.x - sprite.x) > 10 || point.y > sprite.y + 2 || point.y < sprite.y - 26 || sprite.y <= front) continue;
+      front = sprite.y;
+      found = agentId;
+    }
+    return found;
   }
 
   setOverlay(options: { links: boolean; hierarchy: boolean }): void {
@@ -253,8 +296,42 @@ export class OfficeCanvas {
     app.stage.eventMode = "static";
     app.stage.hitArea = app.screen;
 
+    const itemAt = (p: Point) => this.scene?.office.furniture.find((f) =>
+      p.x >= f.x && p.x < f.x + f.width && p.y >= f.y && p.y < f.y + f.height);
+    app.stage.on("pointerdown", (event: FederatedPointerEvent) => {
+      this.grabbed = event.button === 0 && !event.shiftKey && !this.buildMode ? this.agentAt(event) : null;
+    });
     app.stage.on("pointertap", (event: FederatedPointerEvent) => {
       if (this.suppressTap || this.buildMode || event.button !== 0) return;
+      const p = this.worldPoint(event);
+      if (this.scene) {
+        for (const [agentId, sprite] of this.scene.characters) {
+          if (sprite.visible && this.scene.signalLayer.signals[agentId]?.approval &&
+            Math.abs(p.x - sprite.x) <= 8 && Math.abs(p.y - sprite.y + 37) <= 8) {
+            return this.options.interact({kind: "agent", agentId});
+          }
+        }
+        if (!this.agentAt(event)) {
+          const bug = bugAt(p.x, p.y, this.scene.signalLayer.drawnBugs);
+          if (bug) return this.options.interact({kind: "bug", bugId: bug.bugId});
+          const tile = this.tileAt(event);
+          const item = itemAt(tile);
+          if (item?.type === "whiteboard") return this.options.interact({kind: "board"});
+          if (item?.type === "coffee") return this.options.interact({kind: "budget"});
+          if (item?.type === "conveyor") return this.options.interact({kind: "pipeline"});
+          const board = SignalsLayer.boardRect(this.scene.office);
+          if (item?.type === "server-rack" || (p.x >= board.x && p.x < board.x + board.width && p.y >= board.y && p.y < board.y + board.height)) {
+            return this.options.interact({kind: "rack"});
+          }
+          // The mailbox and the time clock stand by the entrance, in the bottom-left corner of the floor.
+          if (tile.x === 1 && tile.y === this.scene.office.height - 1) return this.options.interact({kind: "mail"});
+          if (tile.x === 2 && tile.y === this.scene.office.height - 1) return this.options.interact({kind: "briefing"});
+          const desk = this.scene.office.desks.find((d) => d.agentId &&
+            ((tile.y === d.y && tile.x >= d.x && tile.x < d.x + d.width) ||
+            (tile.y === d.y + 1 && tile.x === d.x && this.scene?.signalLayer.signals[d.agentId]?.error)));
+          if (desk?.agentId) return this.options.interact({kind: "agent", agentId: desk.agentId});
+        }
+      }
       this.options.onSelectAgent(this.agentAt(event), event.shiftKey || event.ctrlKey || event.metaKey);
     });
     app.stage.on("rightclick", (event: FederatedPointerEvent) => {
@@ -272,6 +349,10 @@ export class OfficeCanvas {
       const views = this.options.frame(Math.min(app.ticker.deltaMS, MAX_FRAME_MS));
       const now = performance.now();
       this.scene?.applyViews(views, now);
+      if (this.grabbed && this.drag?.moved) {
+        const point = this.worldPoint({ clientX: this.drag.x, clientY: this.drag.y });
+        this.scene?.characters.get(this.grabbed)?.position.set(point.x, point.y + 9);
+      }
       this.scene?.environment.update(now, app.ticker.deltaMS);
       this.scene?.drawOverlay(this.showLinks ? this.options.links() : [], this.showHierarchy ? this.agents : null, views, now);
     };
@@ -319,6 +400,7 @@ export class OfficeCanvas {
       };
     };
     listen("pointermove", (event) => {
+      if (!this.drag) view.title = itemAt(this.tileAt(event))?.type === "coffee" ? this.coffeeTitle : "";
       if (this.box?.pointerId === event.pointerId) {
         const box = boxAt(event);
         if (box && box.width + box.height > DRAG_THRESHOLD) {
@@ -343,7 +425,7 @@ export class OfficeCanvas {
         view.setPointerCapture(event.pointerId);
         view.style.cursor = "grabbing";
       }
-      world.position.set(world.x + dx, world.y + dy);
+      if (!this.grabbed) world.position.set(world.x + dx, world.y + dy);
       drag.x = event.clientX;
       drag.y = event.clientY;
     });
@@ -362,6 +444,15 @@ export class OfficeCanvas {
       }
       if (this.drag?.pointerId !== event.pointerId) return;
       if (this.drag.moved) view.style.cursor = "";
+      if (this.drag.moved && this.grabbed && event.type === "pointerup") {
+        const tile = this.tileAt(event);
+        const item = itemAt(tile);
+        const home = this.scene?.office.desks.find((d) => d.agentId === this.grabbed);
+        if (item?.type === "sofa" || item?.type === "coffee") this.options.drop(this.grabbed, "pause", item.id);
+        else if (home && ((tile.y === home.y && tile.x >= home.x && tile.x < home.x + home.width) ||
+          (tile.x === home.seat.x && tile.y === home.seat.y))) this.options.drop(this.grabbed, "resume");
+      }
+      this.grabbed = null;
       this.drag = null;
     };
     listen("pointerup", endDrag);

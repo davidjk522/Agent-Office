@@ -2,12 +2,11 @@ import { useMemo, useRef, useState, type ChangeEvent } from "react";
 import { classifyRole, type EngineCommand } from "@agent-office/core";
 import { MAX_CONFIG_BYTES, ROOM_NAMES, type Agent } from "@agent-office/shared";
 import sampleTeam from "../../../../../examples/sample-team.json";
-import { useOfficeStore, type ActionResult } from "../store/officeStore";
-import { AgentForm } from "./AgentForm";
+import { activeConcept, useOfficeStore, type ActionResult } from "../store/officeStore";
+import { characterPreviewUrl } from "../game/assets/placeholderAtlas";
+import { ConceptSection } from "./ConceptSection";
 
 const run = (command: EngineCommand) => useOfficeStore.getState().run(command);
-
-type Editing = { mode: "add" } | { mode: "edit"; agentId: string } | null;
 
 /** Agents in hierarchy order (parents before their reports) with their depth in the tree. */
 function hierarchy(agents: readonly Agent[]): Array<{ agent: Agent; depth: number }> {
@@ -30,11 +29,13 @@ function hierarchy(agents: readonly Agent[]): Array<{ agent: Agent; depth: numbe
 
 export function TeamPanel() {
   const agents = useOfficeStore((state) => state.agents);
+  const concept = useOfficeStore((state) => activeConcept(state.concepts));
+  const agentFloors = useOfficeStore((state) => state.agentFloors);
+  const floorCount = useOfficeStore((state) => state.floors.length);
   const selectedAgentIds = useOfficeStore((state) => state.selectedAgentIds);
   const [errors, setErrors] = useState<string[]>([]);
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasted, setPasted] = useState("");
-  const [editing, setEditing] = useState<Editing>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const tree = useMemo(() => hierarchy(agents), [agents]);
 
@@ -64,8 +65,6 @@ export function TeamPanel() {
     }
     await importText(await file.text());
   };
-
-  const editedAgent = editing?.mode === "edit" ? agents.find((agent) => agent.id === editing.agentId) : undefined;
 
   return (
     <div className="stack">
@@ -118,7 +117,7 @@ export function TeamPanel() {
             </div>
           </div>
         )}
-        {agents.length > 0 && <p className="hint">Importing replaces the current team.</p>}
+        {agents.length > 0 && <p className="hint">Importing replaces the team without changing project instructions.</p>}
       </section>
 
       {errors.length > 0 && (
@@ -129,44 +128,20 @@ export function TeamPanel() {
         </ul>
       )}
 
+      <ConceptSection />
+
       <section className="stack">
         <div className="row spread">
-          <h2>Agents</h2>
-          <button type="button" onClick={() => setEditing({ mode: "add" })}>
+          <h2>Character roster · {agents.length}</h2>
+          <button type="button" className="primary" onClick={() => useOfficeStore.setState({ editor: { mode: "create" } })}>
             Add agent
           </button>
         </div>
 
-        {editing?.mode === "add" && (
-          <AgentForm
-            agents={agents}
-            onCancel={() => setEditing(null)}
-            onSubmit={async (input) => {
-              const result = await run({ type: "saveAgent", input });
-              if (result.ok) setEditing(null);
-              return result;
-            }}
-          />
-        )}
-
-        {agents.length === 0 && editing === null && <p className="hint">No agents yet.</p>}
+        {agents.length === 0 && <p className="hint">No agents yet.</p>}
 
         <ul className="agent-list" data-testid="agent-list">
-          {tree.map(({ agent, depth }) =>
-            editedAgent?.id === agent.id ? (
-              <li key={agent.id}>
-                <AgentForm
-                  agents={agents}
-                  agent={agent}
-                  onCancel={() => setEditing(null)}
-                  onSubmit={async (input) => {
-                    const result = await run({ type: "saveAgent", input, originalId: agent.id });
-                    if (result.ok) setEditing(null);
-                    return result;
-                  }}
-                />
-              </li>
-            ) : (
+          {tree.map(({ agent, depth }) => (
               <li
                 key={agent.id}
                 className={selectedAgentIds.includes(agent.id) ? "agent selected" : "agent"}
@@ -179,25 +154,26 @@ export function TeamPanel() {
                   title="Shift-click to select several"
                   onClick={(event) => useOfficeStore.getState().selectAgent(agent.id, event.shiftKey || event.ctrlKey || event.metaKey)}
                 >
+                  <img src={characterPreviewUrl(agent.appearance.characterId, agent.appearance.color, "down", 0, agent.appearance.custom, concept)} alt="" width={32} height={48} />
                   <strong>{agent.name}</strong>
                   <span>
                     {agent.role} · {ROOM_NAMES[classifyRole(agent).category]}
                     {agent.discovered ? " · discovered" : ""}
+                    {floorCount > 1 ? ` · ${agentFloors[agent.id] ?? 1}F` : ""}
                   </span>
                 </button>
-                <button type="button" title={`Edit ${agent.name}`} onClick={() => setEditing({ mode: "edit", agentId: agent.id })}>
+                <button type="button" title={`Edit ${agent.name}`} onClick={() => useOfficeStore.setState({ editor: { mode: "edit", agent } })}>
                   Edit
                 </button>
                 <button
                   type="button"
                   title={`Remove ${agent.name}`}
-                  onClick={() => void run({ type: "removeAgent", agentId: agent.id }).then(report)}
+                  onClick={() => useOfficeStore.setState({ editor: { mode: "remove", agent } })}
                 >
                   Remove
                 </button>
               </li>
-            ),
-          )}
+          ))}
         </ul>
       </section>
     </div>

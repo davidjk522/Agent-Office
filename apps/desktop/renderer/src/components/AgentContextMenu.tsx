@@ -38,6 +38,7 @@ export function AgentContextMenu() {
 
   const items: Item[] = [
     { label: "View details", run: () => store.openTab("inspector") },
+    { label: "Edit character", run: () => useOfficeStore.setState({ editor: { mode: "edit", agent } }) },
     { label: "Assign task…", run: () => store.openTab("inspector"), ...unsupported(capabilities.canAssignTask) },
     { label: "Change task priority…", run: () => store.openTab("inspector"), ...unsupported(capabilities.canAssignTask) },
     { label: "Pause agent", run: () => void store.sendControl({ action: "pause", agentId: agent.id }), ...unsupported(capabilities.canPause) },
@@ -56,6 +57,7 @@ export function AgentContextMenu() {
     },
     { label: "Send character back to its desk", note: "Moves the character only", run: () => simulation.returnHome(selected) },
     { label: "View activity history", run: () => store.openTab("feed", agent.id) },
+    { label: "Remove character", run: () => useOfficeStore.setState({ editor: { mode: "remove", agent } }) },
   ];
 
   return (
@@ -65,7 +67,7 @@ export function AgentContextMenu() {
       role="menu"
       aria-label={`Actions for ${agent.name}`}
       data-testid="agent-menu"
-      style={{ left: Math.min(menu.x, window.innerWidth - 300), top: Math.min(menu.y, window.innerHeight - 330) }}
+      style={{ left: Math.min(menu.x, window.innerWidth - 300), top: Math.max(0, Math.min(menu.y, window.innerHeight - 480)) }}
     >
       <strong>{selected.length > 1 ? `${agent.name} and ${selected.length - 1} more` : agent.name}</strong>
       {items.map((item) => (

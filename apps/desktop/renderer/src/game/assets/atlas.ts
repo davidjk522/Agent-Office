@@ -1,5 +1,17 @@
 import type { Texture } from "pixi.js";
-import type { AgentAction, AgentStatus, Direction, FurnitureType, RoomCategory } from "@agent-office/shared";
+import type {
+  AgentAction,
+  AgentStatus,
+  CustomLook,
+  Direction,
+  FurnitureType,
+  RoomCategory,
+} from "@agent-office/shared";
+import type { ActiveConcept } from "../../../../electron/ipc/ambient";
+
+/** Identifies a custom look, so sprites drawn for it can be cached and reused; empty when there is none. */
+export const customLookKey = (look: CustomLook | undefined): string =>
+  look ? [look.skin, look.hair, look.hairStyle, look.shirt, look.pants].join(",").toLowerCase() : "";
 
 /**
  * Everything the game engine knows about artwork. The engine only asks for sprites by meaning,
@@ -18,9 +30,21 @@ export interface SpriteAtlas {
   furniture(type: FurnitureType, widthTiles: number, heightTiles: number): Texture;
   /**
    * Character sprite for a `CHARACTER_IDS` entry; unknown ids must still return a sprite.
-   * `frame` 0 is standing; 1 and 2 are the two steps of the walk cycle.
+   * `frame` 0 is standing; 1 and 2 are the two steps of the walk cycle. A `custom` look is drawn
+   * in place of the built-in one, in the same size, directions and frames. Custom looks belong to the
+   * classic concept; another concept draws its own character for `characterId`.
    */
-  character(characterId: string, direction: Direction, shirtColor?: string, frame?: 0 | 1 | 2): Texture;
+  character(
+    characterId: string,
+    direction: Direction,
+    shirtColor?: string,
+    frame?: 0 | 1 | 2,
+    custom?: CustomLook,
+  ): Texture;
+  /** Chooses what `character` draws from now on. */
+  setConcept(concept: ActiveConcept): void;
+  /** Changes with the concept, so sprites already on show know to ask again. */
+  readonly conceptKey: string;
   status(status: AgentStatus): Texture;
   /** A small bubble shown above a character's head, or null when the action has none. */
   actionIcon(action: AgentAction): Texture | null;

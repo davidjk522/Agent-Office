@@ -19,6 +19,9 @@ export const AgentEventTypeSchema = z.enum(AGENT_EVENT_TYPES);
  */
 export const AgentEventSchema = z.object({
   id: z.string().min(1),
+  gitCommitHash: z.string().regex(/^[a-f0-9]{40,64}$/).optional(),
+  /** The floor (project) the event belongs to; absent on the first floor. */
+  floorNumber: z.number().int().min(1).max(99).optional(),
   source: AgentSourceSchema,
   sourceSessionId: z.string().min(1),
   agentId: z.string().min(1).optional(),
@@ -99,6 +102,9 @@ export const AgentWorkloadSchema = z.object({
 });
 
 export const SettingsSchema = z.object({
+  dailyBudgetUsd: z.number().positive().max(1_000_000).optional(),
+  /** The local time of day ("HH:MM", 24-hour) at which the daily briefing is written; none when absent. */
+  briefingTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/).optional(),
   /** Events older than this are deleted. */
   retentionDays: z.number().int().min(1).max(365),
   /** Upper bound on stored events; the oldest are deleted first. */

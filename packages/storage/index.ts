@@ -3,6 +3,7 @@ import {
   AgentConnectionSchema,
   AgentEventSchema,
   AgentSessionSchema,
+  CustomLookSchema,
   OfficeSnapshotSchema,
   SettingsSchema,
   TaskSchema,
@@ -13,9 +14,9 @@ import {
   type Settings,
   type UserTask,
 } from "@agent-office/shared";
-import type { EngineStorage, RuntimeRecords, WorkloadSample } from "@agent-office/core";
+import type { Briefing, Capsule, EngineStorage, RuntimeRecords, WorkloadSample } from "@agent-office/core";
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 7;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -110,6 +111,26 @@ CREATE TABLE IF NOT EXISTS agent_events (
   confidence TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS agent_events_time ON agent_events (timestamp);
+CREATE TABLE IF NOT EXISTS office_snapshots (
+  snapshot_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  timestamp INTEGER NOT NULL,
+  git_commit_hash TEXT,
+  branch TEXT,
+  claude_md_hash TEXT,
+  claude_md_content TEXT,
+  code_diff TEXT,
+  full_state_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS snapshots_time ON office_snapshots(timestamp);
+CREATE INDEX IF NOT EXISTS snapshots_commit ON office_snapshots(git_commit_hash, timestamp);
+CREATE TABLE IF NOT EXISTS daily_briefings (
+  briefing_date TEXT NOT NULL,
+  floor_number INTEGER NOT NULL,
+  markdown_report TEXT NOT NULL,
+  total_cost_usd REAL NOT NULL,
+  commits_count INTEGER NOT NULL,
+  PRIMARY KEY (briefing_date, floor_number)
+);
 CREATE INDEX IF NOT EXISTS agent_events_agent ON agent_events (agent_id, timestamp);
 CREATE TABLE IF NOT EXISTS agent_sessions (
   id TEXT PRIMARY KEY,
@@ -164,6 +185,15 @@ const text = (value: unknown): string => (typeof value === "string" ? value : St
 const optionalText = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
 const optionalNumber = (value: unknown): number | undefined => (typeof value === "number" ? value : undefined);
 const json = (value: unknown): unknown => JSON.parse(text(value));
+/** A stored custom look; one that no longer validates is dropped so the built-in look shows instead. */
+const customLook = (value: unknown): unknown => {
+  if (typeof value !== "string") return undefined;
+  try {
+    return CustomLookSchema.safeParse(JSON.parse(value)).data;
+  } catch {
+    return undefined;
+  }
+};
 /** Leaves out keys whose value is undefined, so optional fields round-trip as absent. */
 const compact = (record: Record<string, unknown>): Record<string, unknown> =>
   Object.fromEntries(Object.entries(record).filter(([, value]) => value !== undefined));
@@ -198,8 +228,8 @@ export class OfficeStore implements EngineStorage {
 
       const insertAgent = this.db.prepare(
         `INSERT INTO agents (id, sort_order, name, role, source, parent_agent_id, responsibilities, tools,
-           status, current_task_id, character_id, color, created_at, updated_at, discovered)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           status, current_task_id, character_id, color, created_at, updated_at, discovered, job_description, custom_look)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       agents.forEach((agent, index) => {
         insertAgent.run(
@@ -218,6 +248,8 @@ export class OfficeStore implements EngineStorage {
           agent.createdAt,
           agent.updatedAt,
           agent.discovered ? 1 : 0,
+          agent.jobDescription ?? null,
+          agent.appearance.custom ? JSON.stringify(agent.appearance.custom) : null,
         );
       });
 
@@ -324,13 +356,18 @@ export class OfficeStore implements EngineStorage {
         id: row.id,
         name: row.name,
         role: row.role,
+        jobDescription: optionalText(row.job_description),
         source: row.source,
         parentAgentId: optionalText(row.parent_agent_id),
         responsibilities: json(row.responsibilities),
         tools: json(row.tools),
         status: row.status,
         currentTaskId: optionalText(row.current_task_id),
-        appearance: compact({ characterId: row.character_id, color: optionalText(row.color) }),
+        appearance: compact({
+          characterId: row.character_id,
+          color: optionalText(row.color),
+          custom: customLook(row.custom_look),
+        }),
         discovered: row.discovered === 1 ? true : undefined,
         createdAt: row.created_at,
         updatedAt: row.updated_at,
@@ -561,11 +598,39 @@ export class OfficeStore implements EngineStorage {
       .run(JSON.stringify(SettingsSchema.parse(settings)));
   }
 
+  saveCapsule(value: Capsule): void {
+    this.db.prepare(`INSERT INTO office_snapshots
+      (timestamp,git_commit_hash,branch,claude_md_hash,claude_md_content,code_diff,full_state_json,floor_number)
+      VALUES (?,?,?,?,?,?,?,?)`).run(value.timestamp, value.commit ?? null, value.branch ?? null,
+        value.hash ?? null, value.markdown ?? null, value.diff ?? null, JSON.stringify(value.state), value.floor ?? 1);
+  }
+
+  saveBriefing(value: Briefing): void {
+    this.db.prepare(`INSERT INTO daily_briefings (briefing_date, floor_number, markdown_report, total_cost_usd, commits_count)
+      VALUES (?,?,?,?,?) ON CONFLICT(briefing_date, floor_number) DO UPDATE SET
+      markdown_report = excluded.markdown_report, total_cost_usd = excluded.total_cost_usd, commits_count = excluded.commits_count`)
+      .run(value.date, value.floor, value.markdown, value.totalCostUsd, value.commitsCount);
+  }
+
+  loadBriefing(date: string, floor: number): Briefing | null {
+    const row = this.db.prepare("SELECT * FROM daily_briefings WHERE briefing_date = ? AND floor_number = ?").get(date, floor) as Row | undefined;
+    return row ? { date, floor, markdown: text(row.markdown_report), totalCostUsd: Number(row.total_cost_usd), commitsCount: Number(row.commits_count) } : null;
+  }
+
+  loadCapsule(timestamp: number, commit?: string): Capsule | null {
+    const row = this.db.prepare(`SELECT * FROM office_snapshots WHERE timestamp <= ? ${commit ? "AND git_commit_hash = ?" : ""}
+      ORDER BY timestamp DESC, snapshot_id DESC LIMIT 1`).get(timestamp, ...(commit ? [commit] : [])) as Row | undefined;
+    if (!row) return null;
+    return { timestamp: Number(row.timestamp), commit: optionalText(row.git_commit_hash), branch: optionalText(row.branch),
+      hash: optionalText(row.claude_md_hash), markdown: optionalText(row.claude_md_content),
+      diff: optionalText(row.code_diff), state: JSON.parse(text(row.full_state_json)), floor: Number(row.floor_number ?? 1) };
+  }
+
   appendEvents(events: readonly AgentEvent[]): void {
     if (events.length === 0) return;
     const insert = this.db.prepare(
-      `INSERT OR IGNORE INTO agent_events (id, source, source_session_id, agent_id, task_id, type, timestamp, payload, confidence)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR IGNORE INTO agent_events (id, source, source_session_id, agent_id, task_id, type, timestamp, payload, confidence, git_commit_hash, floor_number)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const write = () => {
       for (const event of events) {
@@ -579,6 +644,8 @@ export class OfficeStore implements EngineStorage {
           event.timestamp,
           JSON.stringify(event.payload),
           event.confidence,
+          event.gitCommitHash ?? null,
+          event.floorNumber ?? 1,
         );
       }
     };
@@ -622,6 +689,9 @@ export class OfficeStore implements EngineStorage {
             timestamp: row.timestamp,
             payload: json(row.payload),
             confidence: row.confidence,
+            gitCommitHash: optionalText(row.git_commit_hash),
+            // Events stored before floors existed belong to the first floor and stay unmarked.
+            floorNumber: Number(row.floor_number) > 1 ? Number(row.floor_number) : undefined,
           }),
         );
         return parsed.success ? [parsed.data] : [];
@@ -632,6 +702,7 @@ export class OfficeStore implements EngineStorage {
   }
 
   pruneEvents(olderThan: number, maxCount: number): number {
+    this.db.prepare("DELETE FROM office_snapshots WHERE timestamp < ?").run(olderThan);
     const byAge = this.db.prepare("DELETE FROM agent_events WHERE timestamp < ?").run(olderThan);
     const byCount = this.db
       .prepare("DELETE FROM agent_events WHERE seq <= (SELECT seq FROM agent_events ORDER BY seq DESC LIMIT 1 OFFSET ?)")
@@ -640,7 +711,7 @@ export class OfficeStore implements EngineStorage {
   }
 
   clearEvents(): void {
-    this.db.exec("DELETE FROM agent_events");
+    this.db.exec("DELETE FROM agent_events; DELETE FROM office_snapshots");
   }
 
   close(): void {
@@ -656,6 +727,13 @@ export class OfficeStore implements EngineStorage {
       }
     };
     addColumn("agents", "discovered", "INTEGER NOT NULL DEFAULT 0");
+    addColumn("agents", "job_description", "TEXT");
+    addColumn("agents", "custom_look", "TEXT");
+    addColumn("agent_events", "git_commit_hash", "TEXT");
+    this.db.exec("CREATE INDEX IF NOT EXISTS events_commit ON agent_events(git_commit_hash)");
+    addColumn("agent_events", "floor_number", "INTEGER NOT NULL DEFAULT 1");
+    this.db.exec("CREATE INDEX IF NOT EXISTS events_floor_time ON agent_events(floor_number, timestamp)");
+    addColumn("office_snapshots", "floor_number", "INTEGER NOT NULL DEFAULT 1");
     addColumn("furniture", "rotation", "INTEGER NOT NULL DEFAULT 0");
     addColumn("furniture", "user_placed", "INTEGER NOT NULL DEFAULT 0");
     addColumn("rooms", "user_modified", "INTEGER NOT NULL DEFAULT 0");

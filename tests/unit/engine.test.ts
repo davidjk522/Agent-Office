@@ -66,6 +66,23 @@ describe("OfficeEngine commands", () => {
 });
 
 describe("event processing", () => {
+  it("preserves reported Git revisions and maps only matching workspaces even with event details off", () => {
+    const { engine, send, emitted } = setup();
+    engine.execute({ type: "updateSettings", settings: { storeEventDetails: false } });
+    const tree = { path: "C:/Work/App", branch: "main", head: "a".repeat(40), conflict: false };
+    engine.setWorktrees([tree]);
+    send({ type: "session.started", agentId: "dev", payload: { workspace: "c:\\work\\app\\src" } });
+    send({ type: "session.started", agentId: "other", payload: { workspace: "c:\\work\\app2" } });
+    expect(emitted[0]).toMatchObject({ gitCommitHash: tree.head, payload: {} });
+    expect(emitted[0]?.payload).not.toHaveProperty("workspace");
+    expect(emitted[1]?.gitCommitHash).toBeUndefined();
+    engine.setWorktrees([{ ...tree, head: "b".repeat(40) }]);
+    send({ type: "task.started", agentId: "dev" });
+    send({ type: "task.completed", agentId: "dev", gitCommitHash: tree.head });
+    expect(emitted[2]?.gitCommitHash).toBe("b".repeat(40));
+    expect(emitted[3]?.gitCommitHash).toBe(tree.head);
+  });
+
   it("follows a task from start to completion", () => {
     const { send, agent, engine } = withTeam();
     send({ type: "task.started", agentId: "coder", taskId: "t1", payload: { taskTitle: "Fix login" } });
@@ -127,6 +144,17 @@ describe("event processing", () => {
     engine.sweep();
     expect(agent("helper-1")).toBeUndefined();
     expect(engine.getState().office?.desks.some((desk) => desk.agentId === "helper-1")).toBe(false);
+  });
+
+  it("keeps a player-edited character when its discovered session expires", () => {
+    const { send, agent, engine, advance } = withTeam();
+    send({ type: "session.started", agentId: "live", sourceSessionId: "s1", agent: { name: "Live", role: "Agent" } });
+    const input = { id: "live", name: "Sky", role: "Tester", jobDescription: "Test releases" };
+    expect(engine.execute({ type: "saveAgent", originalId: "live", input })).toEqual({ ok: true });
+    send({ type: "session.ended", agentId: "live", sourceSessionId: "s1" });
+    advance(121_000);
+    engine.sweep();
+    expect(agent("live")).toMatchObject({ ...input, status: "offline" });
   });
 
   it("keeps discovered agents when the configured team is re-imported", () => {
@@ -306,9 +334,10 @@ describe("MockGenerator", () => {
     const run = () => {
       const { engine, gateway } = withTeam();
       const mock = new MockGenerator(7);
+      const team = sampleTeam();
       const types: string[] = [];
       for (let step = 0; step < 300; step++) {
-        const events = mock.next(sampleTeam(), NOW + step * 600);
+        const events = mock.next(team, NOW + step * 600);
         if (events.length === 0) continue;
         const result = gateway.ingest("custom", events);
         expect(result).toMatchObject({ ok: true, duplicates: 0 });

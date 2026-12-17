@@ -250,6 +250,9 @@ describe("MCP server", () => {
       "reportTaskStarted",
       "reportTaskCompleted",
       "reportDelegation",
+      "reportUsage",
+      "reportReview",
+      "requestApproval",
       "checkAssignedTasks",
       "reportCommandStatus",
     ]);
@@ -304,11 +307,11 @@ describe("MCP server", () => {
       input.write(`${JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } })}\n`);
     input.write("this is not json\n");
     request(1, "reportTaskStarted", { agentId: "orchestrator", taskId: "rel-1", description: "Plan the release" });
-    await sleep(150);
+    await expect.poll(() => lines.length).toBe(2);
     request(2, "reportDelegation", { fromAgentId: "orchestrator", toAgentId: "coder", taskId: "rel-1" });
-    await sleep(150);
+    await expect.poll(() => lines.length).toBe(3);
     request(3, "reportTaskCompleted", { agentId: "orchestrator", taskId: "rel-1", summary: "Shipped" });
-    await sleep(150);
+    await expect.poll(() => lines.length).toBe(4);
 
     expect(lines[0]).toMatchObject({ error: { code: -32700 } });
     expect(lines.slice(1).map((line) => (line.result as { content: Array<{ text: string }> }).content[0]?.text)).toEqual([

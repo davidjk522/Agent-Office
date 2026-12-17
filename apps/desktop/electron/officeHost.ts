@@ -44,6 +44,9 @@ export class OfficeHost {
   readonly gateway: EventGateway;
   readonly control: AgentControl;
   private readonly commandQueue = new CommandQueueAdapter();
+  /** Agents whose Claude Code session this app runs, and those sessions' ids. */
+  readonly managedAgents = new Set<string>();
+  readonly managedSessions = new Set<string>();
   private controlChanged = false;
   readonly weather: WeatherService;
   private weatherConfig = "";
@@ -83,11 +86,31 @@ export class OfficeHost {
         custom: this.commandQueue,
       },
       agents: () => this.engine.getState().agents,
+      // A session the app runs itself takes commands through the queue, whatever the agent's source.
+      adapterFor: (agent) => (this.managedAgents.has(agent.id) ? this.commandQueue : undefined),
+      pendingApproval: (id) => {
+        const pending = this.engine.getState().signals[id]?.approval;
+        return pending?.type === "approval.required" && typeof pending.payload.requestId === "string" ? pending.payload.requestId : undefined;
+      },
       storage,
     });
     this.commandQueue.onReport = (commandId, status, message) => this.control.report(commandId, status, message);
     this.engine.onEvent((event) => this.control.handleEvent(event));
-    this.control.onChange(() => {
+    let seen = new Map<string, string>();
+    this.control.onChange((state) => {
+      const previous = seen;
+      seen = new Map(state.commands.map((c) => [c.id, c.status]));
+      for (const c of state.commands) {
+        if (previous.get(c.id) === c.status) continue;
+        const type = c.status === "requested" ? "command.requested" : c.status !== "completed" ? null :
+          c.kind === "pause" ? "agent.paused" : c.kind === "resume" ? "agent.resumed" :
+          c.kind === "resolveApproval" ? "approval.resolved" : null;
+        if (type && this.engine.getState().agents.some((a) => a.id === c.agentId)) {
+          this.engine.ingest({ id: `${c.id}:${c.status}`, type, timestamp: c.updatedAt, agentId: c.agentId,
+            source: "custom", sourceSessionId: "office", confidence: "observed",
+            payload: { kind: c.kind, requestId: c.requestId, decision: c.decision, loungeId: c.loungeId } });
+        }
+      }
       // Tasks the user assigned that have not started count as pending work.
       const agents = this.engine.getState().agents;
       this.engine.setAssignedPending(new Map(agents.map((agent) => [agent.id, this.control.pendingTaskCount(agent.id)])));
@@ -138,7 +161,11 @@ export class OfficeHost {
   backend(): ServerBackend {
     const { engine, gateway } = this;
     return {
-      ingest: (source, body) => gateway.ingest(source, body),
+      // A session the app runs reports through its own output; its hooks would show it twice.
+      ingest: (source, body) =>
+        source === "claude-code" && this.managedSessions.has(String((body as { session_id?: unknown } | null)?.session_id))
+          ? { ok: true, accepted: 0, duplicates: 0, eventIds: [] }
+          : gateway.ingest(source, body),
       listAgents: () => engine.getState().agents,
       registerAgent: (input) => engine.registerAgent(input),
       removeAgent: (agentId) =>

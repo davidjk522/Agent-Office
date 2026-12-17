@@ -1,6 +1,8 @@
 import { useMemo, type ReactNode } from "react";
 import { useOfficeStore } from "../store/officeStore";
 import { AgentCommands } from "./AgentCommands";
+import { ClaudePanel } from "./ClaudePanel";
+import { FloorSelect } from "./Elevator";
 import { TimeSection } from "./TimeSection";
 import { WorkloadSection } from "./WorkloadSection";
 import { EventRow, formatTime, nameResolver } from "./FeedPanel";
@@ -73,14 +75,17 @@ export function InspectorPanel() {
 
   return (
     <div className="stack" data-testid="inspector">
-      <div>
+      <div className="row spread">
         <h2>{agent.name}</h2>
+        <button type="button" onClick={() => useOfficeStore.setState({ editor: { mode: "edit", agent } })}>Edit character</button>
+        <button type="button" onClick={() => useOfficeStore.setState({ interaction: { kind: "agent", agentId: agent.id } })}>Inspect desk</button>
         <p className="muted">
           {agent.role} · {agent.id}
           {agent.discovered ? " · discovered from activity" : ""}
         </p>
       </div>
       <dl className="fields">
+        {agent.jobDescription && <Field label="Mission"><span className="mission">{agent.jobDescription}</span></Field>}
         <Field label="Status">
           <span className={`status status-${agent.status}`} data-testid="agent-status">
             {agent.status}
@@ -90,6 +95,7 @@ export function InspectorPanel() {
           {agent.currentTaskId ? (task?.title ?? agent.currentTaskId) : <span className="muted">None</span>}
         </Field>
         <Field label="Room">{room?.name ?? <span className="muted">Unassigned</span>}</Field>
+        <Field label="Floor"><FloorSelect agentId={agent.id} /></Field>
         <Field label="Source">{agent.source}</Field>
         <Field label="Reports to">{parent ? link(parent.id) : <span className="muted">Nobody</span>}</Field>
         <Field label="Direct reports">
@@ -106,6 +112,8 @@ export function InspectorPanel() {
           <Chips items={agent.tools} empty="None listed" />
         </Field>
       </dl>
+
+      <ClaudePanel agentId={agent.id} />
 
       <WorkloadSection agentId={agent.id} />
 

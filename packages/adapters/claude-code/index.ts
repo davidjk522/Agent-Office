@@ -26,6 +26,16 @@ export const ClaudeHookSchema = z.object({
   agent_type: short.optional(),
   tool_name: short.optional(),
   tool_use_id: short.optional(),
+  exit_code: z.number().int().optional(),
+  /** Counted by the hook script from the output of a command; the output itself is never sent. */
+  pass_count: z.number().int().nonnegative().optional(),
+  fail_count: z.number().int().nonnegative().optional(),
+  /**
+   * Read by the hook script from the output of a long run: how far it is, and its latest metrics
+   * as a short label of metric names and numbers. A value that does not fit is dropped, not the event.
+   */
+  progress_percent: z.number().min(0).max(100).optional().catch(undefined),
+  metric_label: z.string().max(80).optional().catch(undefined),
   tool_input: z.record(z.string(), z.unknown()).optional(),
   error: z.string().max(2000).optional(),
   is_interrupt: z.boolean().optional(),
@@ -114,14 +124,17 @@ function describeAgents(hook: ClaudeHook): { actor: string; agents: DiscoveredAg
   return { actor: sub.id, agents: [main, sub] };
 }
 
-function toolDetails(hook: ClaudeHook): Record<string, unknown> {
-  const details: Record<string, unknown> = { toolName: hook.tool_name, toolUseId: hook.tool_use_id };
+/** The details of a tool call that are safe and useful to show: which tool, and what it targets. */
+export function toolPayload(name: string | undefined, id: string | undefined, input: Record<string, unknown> | undefined): Record<string, unknown> {
+  const details: Record<string, unknown> = { toolName: name, toolUseId: id };
   for (const [from, to] of DETAIL_KEYS) {
-    const value = hook.tool_input?.[from];
+    const value = input?.[from];
     if (typeof value === "string" && details[to] === undefined) details[to] = value.slice(0, 300);
   }
   return details;
 }
+
+const toolDetails = (hook: ClaudeHook) => toolPayload(hook.tool_name, hook.tool_use_id, hook.tool_input);
 
 /** Converts Claude Code hook inputs into normalized events. */
 export function createClaudeCodeAdapter(): EventAdapter {
@@ -165,6 +178,11 @@ export function createClaudeCodeAdapter(): EventAdapter {
         case "PostToolUse":
         case "PostToolUseFailure":
           payload = toolDetails(hook);
+          if (hook.exit_code !== undefined) payload.exitCode = hook.exit_code;
+          if (hook.pass_count !== undefined) payload.passCount = hook.pass_count;
+          if (hook.fail_count !== undefined) payload.failCount = hook.fail_count;
+          if (hook.progress_percent !== undefined) payload.progressPercent = hook.progress_percent;
+          if (hook.metric_label) payload.liveMetricLabel = hook.metric_label;
           if (hook.hook_event_name === "PostToolUseFailure") {
             payload.error = clip(hook.error, 300);
             payload.interrupted = hook.is_interrupt;
@@ -175,7 +193,7 @@ export function createClaudeCodeAdapter(): EventAdapter {
           }
           break;
         case "SubagentStart":
-          payload = { parentAgentId: sessionAgentId(session), agentRole: hook.agent_type };
+          payload = { parentAgentId: sessionAgentId(session), agentRole: hook.agent_type, workspace: hook.cwd };
           dedupeKey = `spawn:${hook.agent_id}`;
           dedupeWindowMs = undefined;
           break;

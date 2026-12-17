@@ -1,28 +1,21 @@
-import { Texture } from "pixi.js";
+import { CanvasSource, Texture } from "pixi.js";
 import {
   CHARACTER_IDS,
+  HAIR_STYLES,
   TILE_SIZE,
   type AgentAction,
   type AgentStatus,
+  type CustomLook,
   type Direction,
   type FurnitureType,
+  type HairStyle,
   type RoomCategory,
 } from "@agent-office/shared";
-import type { SpriteAtlas } from "./atlas";
-
-/** Fills a pixel rectangle. */
-type Paint = (color: string, x: number, y: number, width?: number, height?: number) => void;
+import type { ActiveConcept } from "../../../../electron/ipc/ambient";
+import { customLookKey, type SpriteAtlas } from "./atlas";
+import { conceptKey, paintClaude, paintPicture, pictureCharacter, shade, type Paint } from "./conceptArt";
 
 const T = TILE_SIZE;
-
-function shade(hex: string, factor: number): string {
-  const value = Number.parseInt(hex.slice(1), 16);
-  const channel = (shift: number) =>
-    Math.max(0, Math.min(255, Math.round(((value >> shift) & 0xff) * factor)))
-      .toString(16)
-      .padStart(2, "0");
-  return `#${channel(16)}${channel(8)}${channel(0)}`;
-}
 
 const CARPETS: Record<Exclude<RoomCategory, "management">, string> = {
   research: "#7fa67a",
@@ -43,7 +36,10 @@ const STATUS_COLORS: Record<AgentStatus, string> = {
   unknown: "#b9b2c7",
 };
 
-type CharacterLook = { skin: string; hair: string; shirt: string; pants: string; hairStyle: 0 | 1 | 2 };
+type CharacterLook = { skin: string; hair: string; shirt: string; pants: string; hairStyle: 0 | 1 | 2 | 3 | 4 };
+
+/** The hair cut each named style is drawn with; 0 to 2 are the cuts of the built-in looks. */
+const HAIR_STYLE_INDEX: Record<HairStyle, CharacterLook["hairStyle"]> = { short: 0, bob: 1, cropped: 2, bald: 3, long: 4 };
 
 const LOOKS: Record<(typeof CHARACTER_IDS)[number], CharacterLook> = {
   "char-01": { skin: "#f2c9a0", hair: "#4a3222", shirt: "#d9574c", pants: "#3b4a6b", hairStyle: 0 },
@@ -57,6 +53,26 @@ const LOOKS: Record<(typeof CHARACTER_IDS)[number], CharacterLook> = {
 };
 
 const DEFAULT_LOOK = LOOKS["char-01"];
+
+/** What a character is drawn with: its custom look when it has one, otherwise the built-in look of its id. */
+function lookOf(characterId: string, shirtColor: string | undefined, custom: CustomLook | undefined): CharacterLook {
+  const look: CharacterLook = custom
+    ? { ...custom, hairStyle: HAIR_STYLE_INDEX[custom.hairStyle] }
+    : ((LOOKS as Record<string, CharacterLook>)[characterId] ?? DEFAULT_LOOK);
+  return shirtColor ? { ...look, shirt: shirtColor } : look;
+}
+
+/** One sprite per distinct look, direction and frame; characters with equal custom looks share it. */
+const spriteKey = (
+  characterId: string, direction: Direction, shirtColor: string | undefined, frame: number, custom: CustomLook | undefined, concept: ActiveConcept,
+) =>
+  concept !== "classic" ? `${conceptKey(concept)}:${characterId}:${direction}:${shirtColor ?? ""}:${frame}` : `${custom ? `look:${customLookKey(custom)}` : `id:${characterId}`}:${direction}:${shirtColor ?? ""}:${frame}`;
+
+/** The colors and hair cut of a built-in character, as the starting point for a custom look. */
+export function builtInLook(characterId: string): CustomLook {
+  const { hairStyle, ...colors } = lookOf(characterId, undefined, undefined);
+  return { ...colors, hairStyle: HAIR_STYLES.find((name) => HAIR_STYLE_INDEX[name] === hairStyle) ?? "short" };
+}
 
 function paintFloor(paint: Paint, kind: RoomCategory | "corridor"): void {
   if (kind === "corridor") {
@@ -112,6 +128,34 @@ function paintDoormat(paint: Paint): void {
 
 /** Painters receive the footprint size in pixels; `height` is the full texture height. */
 const FURNITURE: Record<FurnitureType, { extra: number; paint(paint: Paint, width: number, height: number): void }> = {
+  conveyor: { extra: 4, paint(p, width) {
+    // A belt between two rollers on a steel frame; the office draws what moves on it.
+    p("#3a3550", 0, 4, width, 14); p("#5d5873", 1, 5, width - 2, 5); p("#23202e", 2, 6, width - 4, 3);
+    for (let x = 4; x < width - 4; x += 4) p("#4a455c", x, 6, 1, 3);
+    p("#8d88a3", 1, 5, 3, 5); p("#8d88a3", width - 4, 5, 3, 5);
+    p("#2a2636", 2, 12, 3, 8); p("#2a2636", width - 5, 12, 3, 8);
+  } },
+  coffee: { extra: 5, paint(p) {
+    p("#382f3b", 1, 0, 14, 21); p("#b5a89c", 2, 1, 12, 5); p("#534339", 3, 7, 10, 11);
+    p("#f5e5cd", 5, 13, 6, 4); p("#f5e5cd", 10, 14, 2, 2); p("#251e2b", 7, 6, 2, 3);
+  } },
+  "gold-keyboard": { extra: 0, paint(p) {
+    p("#8e522a", 0, 5, 16, 10); p("#ffda5a", 0, 4, 16, 9);
+    for (let y = 5; y < 11; y += 2) for (let x = 1; x < 16; x += 3) p("#a87322", x, y, 2);
+    p("#fff8c5", 4, 11, 8); p("#fff8c5", 11, 2, 5); p("#fff8c5", 13, 0, 1, 5);
+  } },
+  "safety-sign": { extra: 4, paint(p) {
+    p("#624334", 6, 12, 4, 8); p("#fac551", 0, 0, 16, 14); p("#377458", 1, 1, 14, 12);
+    p("#fff8e7", 6, 3, 4, 8); p("#fff8e7", 4, 5, 8, 4);
+  } },
+  monstera: { extra: 13, paint(p) {
+    p("#b15846", 3, 21, 10, 8); p("#eb8860", 2, 20, 12, 3); p("#35553b", 7, 4, 2, 16);
+    for (let i = 0; i < 4; i++) {
+      const x = i % 2 * 7;
+      p(i < 2 ? "#69c767" : "#3f974c", x, i * 4, 9, 6);
+      p("#276445", x + 2, i * 4 + 3, 6);
+    }
+  } },
   desk: {
     // The laptop lid rises above the footprint so it covers the lap of whoever sits behind it.
     extra: 6,
@@ -316,23 +360,59 @@ function paintCharacter(paint: Paint, look: CharacterLook, direction: Direction,
   paint(skin, 4, 2, 8, 8);
   paint(shade(skin, 0.88), 4, 9, 8, 1);
 
+  const bald = look.hairStyle === 3;
+  const long = look.hairStyle === 4;
+  if (bald) paint(skin, 5, 1, 6, 1);
+
   if (direction === "up") {
-    paint(hair, 4, 1, 8, look.hairStyle === 2 ? 6 : 8);
-    paint(hair, 3, 2, 1, 5);
-    paint(hair, 12, 2, 1, 5);
+    if (bald) return;
+    paint(hair, 4, 1, 8, look.hairStyle === 2 ? 6 : long ? 12 : 8);
+    paint(hair, 3, 2, 1, long ? 11 : 5);
+    paint(hair, 12, 2, 1, long ? 11 : 5);
     return;
   }
 
-  const sideLength = look.hairStyle === 1 ? 7 : look.hairStyle === 0 ? 4 : 2;
-  paint(hair, 4, 1, 8, look.hairStyle === 2 ? 2 : 3);
-  paint(hair, 3, 2, 1, sideLength);
-  paint(hair, 12, 2, 1, sideLength);
-  if (direction === "left") paint(hair, 9, 2, 3, 7);
-  if (direction === "right") paint(hair, 4, 2, 3, 7);
+  if (!bald) {
+    const sideLength = long ? 11 : look.hairStyle === 1 ? 7 : look.hairStyle === 0 ? 4 : 2;
+    paint(hair, 4, 1, 8, look.hairStyle === 2 ? 2 : 3);
+    // Long hair hangs down the back, so in profile only the far side reaches the shoulder.
+    paint(hair, 3, 2, 1, long && direction === "left" ? 7 : sideLength);
+    paint(hair, 12, 2, 1, long && direction === "right" ? 7 : sideLength);
+    if (direction === "left") paint(hair, 9, 2, 3, long ? 10 : 7);
+    if (direction === "right") paint(hair, 4, 2, 3, long ? 10 : 7);
+    if (long && direction === "down") {
+      paint(hair, 4, 10, 1, 2);
+      paint(hair, 11, 10, 1, 2);
+    }
+  }
 
   const eye = "#2c2630";
   if (direction !== "right") paint(eye, direction === "left" ? 5 : 6, 6, 1, 2);
   if (direction !== "left") paint(eye, direction === "right" ? 10 : 9, 6, 1, 2);
+}
+
+/** Paints one frame of a character; the office textures and the HTML previews are both drawn by this. */
+export function drawCharacter(
+  paint: Paint,
+  characterId: string,
+  direction: Direction,
+  frame: 0 | 1 | 2 = 0,
+  shirtColor?: string,
+  custom?: CustomLook,
+): void {
+  paintCharacter(paint, lookOf(characterId, shirtColor, custom), direction, frame);
+}
+
+/** Pixels per office pixel: characters made from a picture are drawn twice as fine. */
+const conceptDetail = (concept: ActiveConcept): 1 | 2 => (typeof concept === "string" ? 1 : 2);
+
+/** Paints one frame of a character as the concept shows it, on a surface of `conceptDetail` times 16x24 pixels. */
+function drawInConcept(
+  paint: Paint, concept: ActiveConcept, characterId: string, direction: Direction, frame: 0 | 1 | 2, shirtColor?: string, custom?: CustomLook,
+): void {
+  if (concept === "classic") drawCharacter(paint, characterId, direction, frame, shirtColor, custom);
+  else if (concept === "claude") paintClaude(paint, characterId, direction, frame, shirtColor);
+  else paintPicture(paint, pictureCharacter(concept, characterId), direction, frame);
 }
 
 /** 7x7 glyphs for the bubble above a character; `#` is a painted pixel. */
@@ -368,30 +448,49 @@ function paintStatus(paint: Paint, status: AgentStatus): void {
 }
 
 const previews = new Map<string, string>();
+/** Kept apart and capped: dragging a color picker in the studio asks for a new custom look at every step. */
+const customPreviews = new Map<string, string>();
+const MAX_CUSTOM_PREVIEWS = 240;
 
 /** A data URL of a character sprite, for use in ordinary HTML (pickers, lists). */
-export function characterPreviewUrl(characterId: string, shirtColor?: string): string {
-  const key = `${characterId}:${shirtColor ?? ""}`;
-  const cached = previews.get(key);
+export function characterPreviewUrl(
+  characterId: string,
+  shirtColor?: string,
+  direction: Direction = "down",
+  frame: 0 | 1 | 2 = 0,
+  custom?: CustomLook,
+  concept: ActiveConcept = "classic",
+): string {
+  const store = custom && concept === "classic" ? customPreviews : previews;
+  const key = spriteKey(characterId, direction, shirtColor, frame, custom, concept);
+  const cached = store.get(key);
   if (cached !== undefined) return cached;
 
   const canvas = document.createElement("canvas");
-  canvas.width = 16;
-  canvas.height = 24;
+  canvas.width = 16 * conceptDetail(concept);
+  canvas.height = 24 * conceptDetail(concept);
   const context = canvas.getContext("2d");
   if (!context) return "";
-  const look = (LOOKS as Record<string, CharacterLook>)[characterId] ?? DEFAULT_LOOK;
-  paintCharacter(
+  drawInConcept(
     (color, x, y, w = 1, h = 1) => {
       context.fillStyle = color;
       context.fillRect(x, y, w, h);
     },
-    shirtColor ? { ...look, shirt: shirtColor } : look,
-    "down",
-    0,
+    concept,
+    characterId,
+    direction,
+    frame,
+    shirtColor,
+    custom,
   );
   const url = canvas.toDataURL();
-  previews.set(key, url);
+  if (store === customPreviews && store.size >= MAX_CUSTOM_PREVIEWS) {
+    for (const oldest of store.keys()) {
+      store.delete(oldest);
+      break;
+    }
+  }
+  store.set(key, url);
   return url;
 }
 
@@ -401,14 +500,16 @@ export function characterPreviewUrl(characterId: string, shirtColor?: string): s
  */
 export function createPlaceholderAtlas(): SpriteAtlas {
   const cache = new Map<string, Texture>();
+  let concept: ActiveConcept = "classic";
 
-  const texture = (key: string, width: number, height: number, draw: (paint: Paint) => void): Texture => {
+  /** `detail` is how many canvas pixels make one office pixel; the texture has the same size in the office either way. */
+  const texture = (key: string, width: number, height: number, draw: (paint: Paint) => void, detail = 1): Texture => {
     const cached = cache.get(key);
     if (cached) return cached;
 
     const canvas = document.createElement("canvas");
-    canvas.width = width;
-    canvas.height = height;
+    canvas.width = width * detail;
+    canvas.height = height * detail;
     const context = canvas.getContext("2d");
     if (!context) throw new Error("A 2D canvas context is required to draw the placeholder sprites.");
     draw((color, x, y, w = 1, h = 1) => {
@@ -416,8 +517,9 @@ export function createPlaceholderAtlas(): SpriteAtlas {
       context.fillRect(x, y, w, h);
     });
 
-    const created = Texture.from(canvas);
-    created.source.scaleMode = "nearest";
+    const created = new Texture({ source: new CanvasSource({ resource: canvas, resolution: detail, scaleMode: "nearest" }) });
+    // Zoomed out, finer art has more pixels than the screen; skipping some would lose eyes and outlines.
+    if (detail > 1) created.source.style.minFilter = "linear";
     cache.set(key, created);
     return created;
   };
@@ -434,13 +536,13 @@ export function createPlaceholderAtlas(): SpriteAtlas {
         sprite.paint(paint, width, height),
       );
     },
-    character(characterId, direction, shirtColor, frame = 0) {
-      const look = (LOOKS as Record<string, CharacterLook>)[characterId] ?? DEFAULT_LOOK;
-      const dressed = shirtColor ? { ...look, shirt: shirtColor } : look;
-      return texture(`character:${characterId}:${direction}:${shirtColor ?? ""}:${frame}`, 16, 24, (paint) =>
-        paintCharacter(paint, dressed, direction, frame),
+    character(characterId, direction, shirtColor, frame = 0, custom) {
+      return texture(`character:${spriteKey(characterId, direction, shirtColor, frame, custom, concept)}`, 16, 24, (paint) =>
+        drawInConcept(paint, concept, characterId, direction, frame, shirtColor, custom), conceptDetail(concept),
       );
     },
+    setConcept(next) { concept = next; },
+    get conceptKey() { return conceptKey(concept); },
     status: (status) => texture(`status:${status}`, 7, 7, (paint) => paintStatus(paint, status)),
     actionIcon(action) {
       const glyph = ACTION_GLYPHS[action];

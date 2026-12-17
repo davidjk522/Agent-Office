@@ -68,6 +68,9 @@ export type DeliveredCommand = {
   taskId?: string;
   description?: string;
   priority?: TaskPriority;
+  requestId?: string;
+  decision?: AgentCommand["decision"];
+  overrideInstruction?: string;
 };
 
 type Queued = DeliveredCommand & {
@@ -111,6 +114,8 @@ export class CommandQueueAdapter implements AgentControlAdapter {
       canResume: can("resume"),
       canDelegate: false,
       canJoinMeeting: can("joinMeeting"),
+      canResolveApproval: can("resolveApproval"),
+      canCompact: can("compact"),
     };
     const all = capabilities.canAssignTask && capabilities.canPause && capabilities.canResume && capabilities.canJoinMeeting;
     return all ? capabilities : { ...capabilities, reason: "This agent did not declare support for that command." };
@@ -141,14 +146,15 @@ export class CommandQueueAdapter implements AgentControlAdapter {
   poll(agentId: string, supports: readonly CommandKind[]): DeliveredCommand[] {
     this.listeners.set(agentId, { supports: new Set(supports), seenAt: this.now() });
     const waiting = [...this.queue.values()]
-      .filter((command) => command.agentId === agentId && !command.delivered)
+      .filter((command) => command.agentId === agentId && !command.delivered && supports.includes(command.kind))
       .sort((a, b) => PRIORITY_ORDER[a.priority ?? "normal"] - PRIORITY_ORDER[b.priority ?? "normal"] || a.queuedAt - b.queuedAt);
     return waiting.map((command) => {
       command.delivered = true;
-      const { id, kind, taskId, description, priority } = command;
+      const { id, kind, taskId, description, priority, requestId, decision, overrideInstruction } = command;
       return {
         id,
         kind,
+        ...(requestId ? { requestId, decision, ...(overrideInstruction ? { overrideInstruction } : {}) } : {}),
         ...(taskId !== undefined ? { taskId } : {}),
         ...(description !== undefined ? { description } : {}),
         ...(priority !== undefined ? { priority } : {}),
@@ -159,7 +165,7 @@ export class CommandQueueAdapter implements AgentControlAdapter {
   /** An agent reports on a command. Returns false when there is no such command. */
   report(commandId: string, status: "accepted" | "running" | "completed" | "failed", message?: string): boolean {
     const command = this.queue.get(commandId);
-    if (!command) return false;
+    if (!command?.delivered) return false;
     command.answer({ status, commandId, ...(message !== undefined ? { message } : {}) });
     this.onReport(commandId, status, message);
     if (status === "completed" || status === "failed") this.queue.delete(commandId);
@@ -193,11 +199,11 @@ export class CommandQueueAdapter implements AgentControlAdapter {
     }
   }
 
-  private enqueue(
+  enqueue(
     agentId: string,
     kind: CommandKind,
     context: CommandContext | undefined,
-    detail: { description?: string; priority?: TaskPriority } = {},
+    detail: Omit<DeliveredCommand, "id" | "kind" | "taskId"> = {},
   ): Promise<CommandResult> {
     const capabilities = this.getCapabilities(agentId);
     const able = {
@@ -205,6 +211,8 @@ export class CommandQueueAdapter implements AgentControlAdapter {
       pause: capabilities.canPause,
       resume: capabilities.canResume,
       joinMeeting: capabilities.canJoinMeeting,
+      resolveApproval: capabilities.canResolveApproval,
+      compact: capabilities.canCompact,
     }[kind];
     if (!able) return Promise.resolve({ status: "unsupported", message: capabilities.reason ?? NOT_LISTENING });
 
@@ -245,7 +253,10 @@ export type ControlStorage = {
 export type AgentControlOptions = {
   /** The adapter responsible for each agent source. */
   adapters: Record<AgentSource, AgentControlAdapter>;
+  /** Overrides the source's adapter for one agent, for example one whose session Agent Office runs itself. */
+  adapterFor?(agent: Agent): AgentControlAdapter | undefined;
   agents(): readonly Agent[];
+  pendingApproval?(agentId: string): string | undefined;
   storage: ControlStorage;
   now?: () => number;
   newId?: () => string;
@@ -311,6 +322,25 @@ export class AgentControl {
     const request = parsed.data;
 
     switch (request.action) {
+      case "resolveApproval":
+      case "compact": {
+        const agent = this.agent(request.agentId);
+        if (!agent) return { status: "failed", message: "That agent no longer exists." };
+        const adapter = this.adapterOf(agent.id);
+        const caps = this.capabilitiesOf(agent);
+        const approval = request.action === "resolveApproval";
+        if (!(adapter instanceof CommandQueueAdapter) || !(approval ? caps.canResolveApproval : caps.canCompact)) {
+          return this.unsupported(agent.id, request.action, caps.reason);
+        }
+        if (approval && (request.requestId !== this.options.pendingApproval?.(agent.id) ||
+          (request.decision === "RETRY" && !request.overrideInstruction) ||
+          this.commands.some((c) => c.agentId === agent.id && c.requestId === request.requestId && !["failed", "completed"].includes(c.status)))) {
+          return { status: "failed", message: "Approval is stale, already answered or missing retry instructions." };
+        }
+        const detail = approval ? { requestId: request.requestId, decision: request.decision } : {};
+        return this.send(agent, request.action, (_, context) => adapter.enqueue(agent.id, request.action, context,
+          approval ? { ...detail, overrideInstruction: request.overrideInstruction } : {}), undefined, detail);
+      }
       case "assignTask": {
         const agent = this.agent(request.agentId);
         if (!agent) return { status: "failed", message: "That agent no longer exists." };
@@ -337,6 +367,7 @@ export class AgentControl {
         if (!(pausing ? capabilities.canPause : capabilities.canResume)) return this.unsupported(agent.id, request.action, capabilities.reason);
         return this.send(agent, request.action, (adapter, context) =>
           pausing ? adapter.pauseAgent(agent.id, context) : adapter.resumeAgent(agent.id, context),
+          undefined, pausing && request.loungeId ? { loungeId: request.loungeId } : {},
         );
       }
       case "sendToMeeting": {
@@ -385,6 +416,14 @@ export class AgentControl {
 
   /** Keeps user tasks in step with what agents report through ordinary events. */
   handleEvent(event: AgentEvent): void {
+    if (["approval.required", "approval.resolved", "session.started", "session.ended", "agent.stopped"].includes(event.type)) {
+      for (const command of this.commands) {
+        if (command.kind !== "resolveApproval" || command.status !== "requested") continue;
+        if (command.requestId === this.options.pendingApproval?.(command.agentId)) continue;
+        const adapter = this.adapterOf(command.agentId);
+        if (adapter instanceof CommandQueueAdapter) adapter.withdraw(command.id);
+      }
+    }
     const task = event.taskId === undefined ? undefined : this.tasks.get(event.taskId);
     if (!task || !OPEN_TASK.has(task.status)) return;
     const at = event.timestamp;
@@ -406,11 +445,15 @@ export class AgentControl {
 
   private adapterOf(agentId: string): AgentControlAdapter | undefined {
     const agent = this.agent(agentId);
-    return agent && this.options.adapters[agent.source];
+    return agent && this.adapter(agent);
+  }
+
+  private adapter(agent: Agent): AgentControlAdapter {
+    return this.options.adapterFor?.(agent) ?? this.options.adapters[agent.source];
   }
 
   private capabilitiesOf(agent: Agent): AgentCapabilities {
-    return this.options.adapters[agent.source].getCapabilities(agent.id);
+    return this.adapter(agent).getCapabilities(agent.id);
   }
 
   private unsupported(agentId: string, kind: CommandKind, reason = "The integration does not support this."): CommandResult {
@@ -424,12 +467,13 @@ export class AgentControl {
     kind: CommandKind,
     call: (adapter: AgentControlAdapter, context: CommandContext) => Promise<CommandResult>,
     taskId?: string,
+    detail: Pick<AgentCommand, "requestId" | "decision" | "loungeId"> = {},
   ): CommandResult {
     const at = this.now();
     const id = `cmd-${this.newId()}`;
-    this.record({ id, agentId: agent.id, kind, status: "requested", ...(taskId !== undefined ? { taskId } : {}), createdAt: at, updatedAt: at });
+    this.record({ id, agentId: agent.id, kind, ...detail, status: "requested", ...(taskId !== undefined ? { taskId } : {}), createdAt: at, updatedAt: at });
 
-    void call(this.options.adapters[agent.source], { commandId: id, ...(taskId !== undefined ? { taskId } : {}) })
+    void call(this.adapter(agent), { commandId: id, ...(taskId !== undefined ? { taskId } : {}) })
       .catch((error: unknown): CommandResult => ({ status: "failed", message: error instanceof Error ? error.message : String(error) }))
       .then((result) => this.updateCommand(id, result.status, result.message));
     return { status: "requested", commandId: id, ...(taskId !== undefined ? { taskId } : {}) };
@@ -442,7 +486,7 @@ export class AgentControl {
 
   private updateCommand(commandId: string, status: CommandStatus, message?: string): void {
     const command = this.commands.find((candidate) => candidate.id === commandId);
-    if (!command || (command.status === status && command.message === message)) return;
+    if (!command || command.status === "completed" || command.status === "failed" || (command.status === status && command.message === message)) return;
     const at = this.now();
     this.commands = this.commands.map((candidate) =>
       candidate.id === commandId ? { ...candidate, status, ...(message !== undefined ? { message } : {}), updatedAt: at } : candidate,

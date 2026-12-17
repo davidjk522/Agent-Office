@@ -1,7 +1,7 @@
 import { Container, Graphics, Rectangle, Sprite, Text } from "pixi.js";
 import type { CharacterView } from "@agent-office/core";
 import { TILE_SIZE, type Agent, type AgentWorkload, type WorkloadLevel } from "@agent-office/shared";
-import type { SpriteAtlas } from "../assets/atlas";
+import { customLookKey, type SpriteAtlas } from "../assets/atlas";
 
 const SPRITE_HEIGHT = 24;
 const HIGHLIGHT = 0xffe066;
@@ -13,6 +13,9 @@ const LEVEL_COLORS: Record<WorkloadLevel, number> = {
   high: 0xf08a3c,
   overloaded: 0xe5534b,
 };
+
+const lookKeyOf = ({ appearance: { characterId, color, custom } }: Agent): string =>
+  `${characterId}|${color ?? ""}|${customLookKey(custom)}`;
 
 /** One agent in the office: body sprite, status dot, action bubble, selection marker and name tag. */
 export class CharacterSprite extends Container {
@@ -31,6 +34,8 @@ export class CharacterSprite extends Container {
   });
   private gaugeKey = "";
   private readonly phase: number;
+  /** Changes whenever the agent's look does, so the body is redrawn only then. */
+  private lookKey: string;
   private bodyKey = "";
   private statusKey = "";
   private actionKey = "";
@@ -46,6 +51,7 @@ export class CharacterSprite extends Container {
     super();
     this.agent = agent;
     this.agentId = agent.id;
+    this.lookKey = lookKeyOf(agent);
     this.phase = [...agent.id].reduce((sum, char) => sum + char.charCodeAt(0), 0) % 7;
 
     const half = TILE_SIZE / 2;
@@ -64,7 +70,8 @@ export class CharacterSprite extends Container {
     this.marker.fill(HIGHLIGHT);
     this.marker.visible = false;
 
-    this.body = new Sprite(atlas.character(agent.appearance.characterId, "down", agent.appearance.color));
+    const { characterId, color, custom } = agent.appearance;
+    this.body = new Sprite(atlas.character(characterId, "down", color, 0, custom));
     this.body.anchor.set(0.5, 1);
 
     this.statusIcon = new Sprite(atlas.status(agent.status));
@@ -92,6 +99,7 @@ export class CharacterSprite extends Container {
 
   setAgent(agent: Agent): void {
     this.agent = agent;
+    this.lookKey = lookKeyOf(agent);
   }
 
   /**
@@ -132,11 +140,11 @@ export class CharacterSprite extends Container {
 
     const beat = (periodMs: number) => Math.floor(timeMs / periodMs + this.phase) % 2;
     const frame = view.moving ? ((1 + beat(150)) as 1 | 2) : 0;
-    const { characterId, color } = this.agent.appearance;
-    const bodyKey = `${characterId}|${view.direction}|${frame}|${color ?? ""}`;
+    const bodyKey = `${this.atlas.conceptKey}|${this.lookKey}|${view.direction}|${frame}`;
     if (bodyKey !== this.bodyKey) {
       this.bodyKey = bodyKey;
-      this.body.texture = this.atlas.character(characterId, view.direction, color, frame);
+      const { characterId, color, custom } = this.agent.appearance;
+      this.body.texture = this.atlas.character(characterId, view.direction, color, frame, custom);
     }
 
     let dx = 0;

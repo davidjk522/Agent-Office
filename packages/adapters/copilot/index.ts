@@ -13,7 +13,7 @@ const base = {
   /** Identifies the VS Code window (or the instrumented agent session) the report came from. */
   sessionId: z.string().min(1).max(128),
   timestamp: z.number().int().nonnegative().optional(),
-  workspace: z.string().max(200).optional(),
+  workspace: z.string().max(1000).optional(),
 };
 const filePath = z.string().min(1).max(1000);
 const taskId = z.string().min(1).max(128);
@@ -61,7 +61,7 @@ function map(report: Parsed): Mapped {
     type,
     agentId,
     taskId: id,
-    payload: { ...payload, attribution: "reported" },
+    payload: { ...payload, workspace: report.workspace, attribution: "reported" },
   });
 
   switch (report.kind) {

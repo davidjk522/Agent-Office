@@ -8,6 +8,8 @@ const COMMAND_LABELS: Record<AgentCommand["kind"], string> = {
   pause: "Pause",
   resume: "Resume",
   joinMeeting: "Send to meeting",
+  compact: "Compact context",
+  resolveApproval: "Approval decision",
 };
 /** What each command status means for the user. A sent command is not a finished one. */
 const STATUS_TEXT: Record<AgentCommand["status"], string> = {
@@ -49,7 +51,8 @@ export function AgentCommands({ agentId }: { agentId: string }) {
 
   const tasks = allTasks.filter((task) => task.agentId === agentId).slice(-6).reverse();
   const commands = allCommands.filter((command) => command.agentId === agentId).slice(-5).reverse();
-  const anySupported = capabilities.canAssignTask || capabilities.canPause || capabilities.canResume || capabilities.canJoinMeeting;
+  const anySupported = capabilities.canAssignTask || capabilities.canPause || capabilities.canResume || capabilities.canJoinMeeting ||
+    capabilities.canCompact || capabilities.canResolveApproval;
 
   const send = async (request: Parameters<typeof sendControl>[0]) => {
     setSending(true);

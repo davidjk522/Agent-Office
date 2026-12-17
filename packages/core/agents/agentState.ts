@@ -34,15 +34,21 @@ export function nextStatus(current: AgentStatus, event: AgentEvent): AgentStatus
       return "completed";
     case "turn.completed":
       return "idle";
+    case "approval.required":
+    case "agent.paused":
     case "agent.waiting":
+    case "file.lock.contended":
       return "waiting";
+    case "agent.resumed":
+    case "approval.resolved":
+      return current === "waiting" ? "idle" : current;
     case "notification.received":
       return BLOCKING_NOTIFICATIONS.has(String(event.payload.notificationType)) ? "waiting" : current;
     case "agent.status.changed": {
       const parsed = AgentStatusSchema.safeParse(event.payload.status);
       return parsed.success ? parsed.data : current;
     }
-    case "task.created":
+    default:
       return current;
   }
 }

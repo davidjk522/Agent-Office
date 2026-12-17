@@ -6,6 +6,8 @@ import type {
   AgentSchema,
   AgentSourceSchema,
   AgentStatusSchema,
+  CustomLookSchema,
+  HairStyleSchema,
 } from "../schemas/agent";
 import type {
   AgentCapabilitiesSchema,
@@ -47,6 +49,8 @@ export type Agent = z.infer<typeof AgentSchema>;
 export type AgentSource = z.infer<typeof AgentSourceSchema>;
 export type AgentStatus = z.infer<typeof AgentStatusSchema>;
 export type AgentAction = z.infer<typeof AgentActionSchema>;
+export type HairStyle = z.infer<typeof HairStyleSchema>;
+export type CustomLook = z.infer<typeof CustomLookSchema>;
 /** An agent definition as written by a user (optional fields may be omitted). */
 export type AgentInput = z.input<typeof AgentInputSchema>;
 /** An agent definition after validation (defaults applied). */

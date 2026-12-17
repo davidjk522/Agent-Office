@@ -22,6 +22,8 @@ import { meetingSeatsFor, planMeetingRoom, planWorkRoom, type RoomPlan } from ".
 import { validateOffice } from "./validateOffice";
 
 export type GenerateOptions = {
+  branches?: ReadonlyMap<string, string>;
+  worktrees?: readonly string[];
   /** The current office. Its rooms, desks and positions are preserved where possible. */
   previous?: Office;
   /**
@@ -170,17 +172,30 @@ export function generateOffice(agents: readonly Agent[], options: GenerateOption
   const reusableRooms = (previous?.rooms ?? []).filter((room) => mode === "incremental" || room.locked);
   const categories: Record<string, RoomCategory> = {};
   const grouped = new Map<RoomCategory, string[]>();
+  const projects = new Map((options.worktrees ?? []).map((branch) => [branch, [] as string[]]));
   for (const agent of agents) {
     // A room the user assigned the agent to wins over the room its role would pick.
     const assignedRoom = reusableRooms.find(
       (room) => room.id === previous?.assignments?.[agent.id] && room.assignedAgentIds.includes(agent.id),
     );
+    const branch = options.branches?.get(agent.id);
+    const assignedBranch = assignedRoom && [...projects.keys()].find((name) =>
+      assignedRoom.id.startsWith(`worktree:${encodeURIComponent(name)}:`));
+    const project = assignedRoom ? assignedBranch : branch;
+    if (project && projects.has(project)) {
+      projects.get(project)!.push(agent.id);
+      categories[agent.id] = "general";
+      continue;
+    }
     const category = assignedRoom?.category ?? classifyRole(agent).category;
     categories[agent.id] = category;
     grouped.set(category, [...(grouped.get(category) ?? []), agent.id]);
   }
 
-  const reusable = (category: RoomCategory): Room[] => reusableRooms.filter((room) => room.category === category);
+  const activeRooms = [...projects.keys()].map((branch) => `worktree:${encodeURIComponent(branch)}:`);
+  const reusable = (category: RoomCategory): Room[] => reusableRooms.filter((room) =>
+    room.category === category && (!room.id.startsWith("worktree:") ||
+      (room.locked && !activeRooms.some((prefix) => room.id.startsWith(prefix)))));
 
   const drafts: Draft[] = [];
   for (const category of ROOM_CATEGORIES) {
@@ -204,7 +219,7 @@ export function generateOffice(agents: readonly Agent[], options: GenerateOption
       const rebuiltRank = existing?.locked ? 0 : existing ? 2 : 3;
 
       if (category === "meeting") {
-        if (agents.length === 0 && !existing?.locked) continue;
+        if (agents.length === 0 && projects.size === 0 && !existing?.locked) continue;
         const seatsNeeded = meetingSeatsFor(agents.length);
         const seatsAvailable = kept?.plan.furniture.filter((item) => item.type === "chair").length ?? 0;
         if (kept && (seatsAvailable >= seatsNeeded || existing?.locked)) {
@@ -230,6 +245,33 @@ export function generateOffice(agents: readonly Agent[], options: GenerateOption
     }
   }
 
+  for (const [branch, ids] of projects) {
+    const prefix = `worktree:${encodeURIComponent(branch)}:`;
+    const rooms = reusableRooms.filter((room) => room.id.startsWith(prefix));
+    const locked = rooms.filter((room) => room.locked);
+    const seated = new Set(locked.flatMap((room) => room.assignedAgentIds));
+    const waiting = ids.filter((id) => !seated.has(id));
+    for (const room of locked) {
+      const kept = planFromPrevious(room, previous!);
+      const occupants = room.assignedAgentIds.filter((id) => ids.includes(id));
+      occupants.push(...waiting.splice(0, kept.seating.length - occupants.length));
+      drafts.push({ id: room.id, name: room.name, category: room.category, locked: true, userModified: room.userModified,
+        plan: kept.plan, seating: seatAgents(kept.seating, occupants), preferred: room.bounds, rank: 0 });
+    }
+    for (let i = 0; waiting.length || (!locked.length && i === 0); i += MAX_DESKS_PER_ROOM) {
+      const id = `${prefix}${i}`;
+      const existing = rooms.find((room) => room.id === id);
+      if (existing?.locked) continue;
+      const occupants = waiting.splice(0, MAX_DESKS_PER_ROOM);
+      const plan = planWorkRoom("general", Math.max(1, occupants.length));
+      drafts.push({
+        id,
+        name: branch.slice(0, 80), category: "general", plan, locked: false,
+        seating: seatAgents(plan.desks.map(() => undefined), occupants),
+        preferred: existing?.bounds, rank: existing ? 1 : 3,
+      });
+    }
+  }
   const origins = new Map<string, Point>();
   if (drafts.every((draft) => draft.preferred === undefined)) {
     placeOnGrid(drafts.map((draft) => draft.plan)).forEach((origin, index) => {

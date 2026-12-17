@@ -1,6 +1,6 @@
 import type { OfficeActivityLevel } from "@agent-office/core";
 import type { WeatherData } from "@agent-office/shared";
-import { useOfficeStore } from "../../store/officeStore";
+import { agentsOnShow, useOfficeStore } from "../../store/officeStore";
 
 export const CONDITION_LABELS: Record<WeatherData["condition"], string> = {
   clear: "Clear",
@@ -92,17 +92,18 @@ export function WeatherWidget() {
 /** The top bar: time, weather, how busy the company is, and how many agents are working. */
 export function TopHud() {
   const environment = useOfficeStore((state) => state.environment);
-  const agentCount = useOfficeStore((state) => state.agents.length);
-  const roomCount = useOfficeStore((state) => state.office?.rooms.length ?? 0);
+  const agentCount = useOfficeStore((state) => agentsOnShow(state).length);
+  const roomCount = useOfficeStore((state) => (state.capsule?.state ?? state).office?.rooms.length ?? 0);
+  const replaying = useOfficeStore((state) => Boolean(state.replay));
 
   return (
     <>
       <span data-testid="team-summary">
         {agentCount} {agentCount === 1 ? "agent" : "agents"} · {roomCount} {roomCount === 1 ? "room" : "rooms"}
       </span>
-      <ClockWidget />
-      <WeatherWidget />
-      {environment && (
+      {!replaying && <ClockWidget />}
+      {!replaying && <WeatherWidget />}
+      {!replaying && environment && (
         <span
           className={`hud-activity activity-${environment.activityLevel}`}
           title="From the number of agents observed working, not from the time of day"

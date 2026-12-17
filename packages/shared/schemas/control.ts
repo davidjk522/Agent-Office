@@ -10,7 +10,7 @@ export const USER_TASK_STATUSES = ["pending", "assigned", "running", "completed"
 export const UserTaskSchema = z.object({
   id: z.string().min(1),
   agentId: z.string().min(1),
-  description: z.string().min(1).max(2000),
+  description: z.string().min(1).max(10_000),
   priority: TaskPrioritySchema,
   /**
    * pending: waiting for the agent to pick it up. assigned: the agent accepted it.
@@ -29,11 +29,13 @@ export const AgentCapabilitiesSchema = z.object({
   canResume: z.boolean(),
   canDelegate: z.boolean(),
   canJoinMeeting: z.boolean(),
+  canResolveApproval: z.boolean().optional(),
+  canCompact: z.boolean().optional(),
   /** Why the unsupported operations are unsupported, in words for the user. */
   reason: z.string().optional(),
 });
 
-export const COMMAND_KINDS = ["assignTask", "pause", "resume", "joinMeeting"] as const;
+export const COMMAND_KINDS = ["assignTask", "pause", "resume", "joinMeeting", "resolveApproval", "compact"] as const;
 export const CommandKindSchema = z.enum(COMMAND_KINDS);
 
 /**
@@ -48,6 +50,9 @@ export const AgentCommandSchema = z.object({
   id: z.string().min(1),
   agentId: z.string().min(1),
   kind: CommandKindSchema,
+  requestId: IdSchema.optional(),
+  loungeId: z.string().optional(),
+  decision: z.enum(["APPROVE", "REJECT", "RETRY"]).optional(),
   status: CommandStatusSchema,
   message: z.string().optional(),
   taskId: z.string().optional(),
@@ -68,9 +73,14 @@ export const CommandPollSchema = z.object({
 
 /** A request from the window to control an agent. */
 export const ControlRequestSchema = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("assignTask"), agentId: IdSchema, description: z.string().trim().min(1).max(2000), priority: TaskPrioritySchema }),
-  z.object({ action: z.literal("pause"), agentId: IdSchema }),
+  z.object({ action: z.literal("assignTask"), agentId: IdSchema, description: z.string().trim().min(1).max(10_000), priority: TaskPrioritySchema }),
+  z.object({ action: z.literal("pause"), agentId: IdSchema, loungeId: z.string().min(1).max(300).optional() }),
   z.object({ action: z.literal("resume"), agentId: IdSchema }),
+  z.object({ action: z.literal("compact"), agentId: IdSchema }),
+  z.object({
+    action: z.literal("resolveApproval"), agentId: IdSchema, requestId: IdSchema,
+    decision: z.enum(["APPROVE", "REJECT", "RETRY"]), overrideInstruction: z.string().trim().min(1).max(2000).optional(),
+  }),
   z.object({ action: z.literal("sendToMeeting"), agentIds: z.array(IdSchema).min(1).max(50) }),
   z.object({ action: z.literal("setPriority"), taskId: z.string().min(1), priority: TaskPrioritySchema }),
   z.object({ action: z.literal("cancelTask"), taskId: z.string().min(1) }),

@@ -20,6 +20,7 @@ export type CharacterView = CharacterState & {
   status: AgentStatus;
   /** Tile the character is heading to while walking. */
   moving: boolean;
+  carryingTo?: string;
   /** True while the character is carrying out a move the user ordered. */
   commanded: boolean;
   /** True while the agent is offline and its character has left the office. */
@@ -34,6 +35,7 @@ export type SimulationOptions = {
 };
 
 type Activity = {
+  carryingTo?: string;
   action: AgentAction;
   state: FsmState;
   priority: number;
@@ -49,6 +51,10 @@ type Activity = {
   user?: boolean;
   /** Walking out: the character leaves the office when it arrives. */
   leave?: boolean;
+  /** Reading up at a bookshelf. More reading that follows is done there as well. */
+  shelf?: boolean;
+  /** Which way to look once there; down, toward the viewer, unless set. */
+  face?: Direction;
 };
 
 type Gathering = { expected: number; present: number; waitedMs: number };
@@ -91,6 +97,8 @@ export class Simulation {
   private grid: WalkGrid = { width: 0, height: 0, cells: new Uint8Array(0) };
   private readonly characters = new Map<string, Character>();
   private meetingSeats: Point[] = [];
+  /** Walkable tiles next to a bookshelf, by tile index, with the direction that faces the shelf. */
+  private shelfSpots = new Map<number, Direction>();
   private readonly walkSpeed: number;
   private readonly maxQueue: number;
   private readonly onTransition: SimulationOptions["onTransition"];
@@ -115,6 +123,18 @@ export class Simulation {
       this.meetingSeats = (office?.furniture ?? [])
         .filter((item) => item.type === "chair" && meetingRooms.has(item.roomId))
         .map((item) => ({ x: item.x, y: item.y }));
+      this.shelfSpots = new Map();
+      const chairs = new Set((office?.furniture ?? []).filter((item) => item.type === "chair").map((item) => item.y * this.grid.width + item.x));
+      for (const shelf of (office?.furniture ?? []).filter((item) => item.type === "bookshelf")) {
+        const around: Array<[number, number, Direction]> = [];
+        for (let dx = 0; dx < shelf.width; dx++) around.push([shelf.x + dx, shelf.y + shelf.height, "up"], [shelf.x + dx, shelf.y - 1, "down"]);
+        for (let dy = 0; dy < shelf.height; dy++) around.push([shelf.x - 1, shelf.y + dy, "right"], [shelf.x + shelf.width, shelf.y + dy, "left"]);
+        for (const [x, y, face] of around) {
+          const tile = y * this.grid.width + x;
+          // Nobody reads standing on a chair.
+          if (isWalkable(this.grid, x, y) && !chairs.has(tile) && !this.shelfSpots.has(tile)) this.shelfSpots.set(tile, face);
+        }
+      }
     }
 
     const seats = new Map((office?.desks ?? []).flatMap((desk) => (desk.agentId ? [[desk.agentId, desk.seat] as const] : [])));
@@ -195,24 +215,63 @@ export class Simulation {
       const was = subject.status;
       subject.status = nextStatus(was, event);
       this.updatePresence(subject, was);
+      if (event.type === "agent.resumed" || event.type === "agent.paused") {
+        this.returnHome([subject.agentId]);
+        if (event.type === "agent.paused") {
+          const lounges = this.office?.furniture.filter((item) => item.type === "sofa" || item.type === "coffee");
+          const lounge = lounges?.find((item) => item.id === event.payload.loungeId) ?? lounges?.[0];
+          if (lounge) {
+            const place = [{ x: lounge.x, y: lounge.y + lounge.height }, { x: lounge.x - 1, y: lounge.y },
+              { x: lounge.x + lounge.width, y: lounge.y }, { x: lounge.x, y: lounge.y - 1 }]
+              .find((p) => isWalkable(this.grid, p.x, p.y));
+            if (place) {
+              this.commandMove([subject.agentId], place);
+              const rest = subject.queue[0];
+              if (rest?.user) rest.maxMs = rest.minMs = Infinity;
+            }
+          }
+        }
+      }
     }
 
     const behaviors = resolveBehavior(event).filter((behavior) => this.characters.has(behavior.agentId));
-    const invited = behaviors.filter((behavior) => behavior.target?.kind === "meeting").length;
+    // A meeting, or anything else done together, starts once everyone taking part has arrived.
+    const joint = (behavior: Behavior) => behavior.target?.kind === "meeting" || behavior.together === true;
+    const invited = behaviors.filter(joint).length;
     const gathering: Gathering | undefined = invited > 1 ? { expected: invited, present: 0, waitedMs: 0 } : undefined;
 
     for (const behavior of behaviors) {
       const character = this.characters.get(behavior.agentId);
       if (!character) continue;
+      const delivery = (event.type === "handoff" || event.type === "agent.message.sent") && behavior.target?.kind === "agent";
+      if (delivery && character.status === "offline") {
+        if (character.away) continue;
+        if (character.current?.leave) {
+          character.queue.unshift(character.current);
+          character.current = null;
+        }
+      }
+      // Whoever is reading up at a bookshelf stays there for the reading that follows, and for
+      // the cheer when it has read enough. Anything else takes it back to its desk.
+      const latest = character.queue.at(-1) ?? character.current;
+      const shelfPlace = latest?.shelf ? latest.place : null;
+      const stays = shelfPlace !== null && !behavior.target &&
+        (event.type === "onboarding.completed" || (behavior.action === "reading" && behavior.priority < PRIORITY.high));
+      const place = behavior.target ? this.resolveTarget(behavior, behavior.target) : stays ? shelfPlace : null;
+      const shelf = place !== null && (behavior.target?.kind === "bookshelf" || (stays && behavior.action === "reading"));
+      const face = place !== null && (shelf || stays) ? this.shelfSpots.get(place.y * this.grid.width + place.x) : undefined;
       this.enqueue(character, {
-        ...(gathering && behavior.target?.kind === "meeting" ? { gathering } : {}),
+        ...(delivery && behavior.target?.kind === "agent" ? { carryingTo: behavior.target.agentId } : {}),
+        ...(gathering && joint(behavior) ? { gathering } : {}),
         action: behavior.action,
         state: behavior.state,
         priority: behavior.priority,
         minMs: behavior.minMs,
         maxMs: behavior.maxMs,
-        place: behavior.target ? this.resolveTarget(behavior, behavior.target) : null,
+        place,
         count: 1,
+        ...(shelf ? { shelf: true } : {}),
+        ...(face ? { face } : {}),
       });
     }
   }
@@ -254,7 +313,7 @@ export class Simulation {
       const place = spots[index];
       if (!place || findPath(this.grid, { x: Math.round(character.x), y: Math.round(character.y) }, place) === null) return;
       // A new order replaces an earlier one.
-      character.queue = character.queue.filter((activity) => !activity.user);
+      character.queue = [];
       if (character.current?.user) character.current = null;
       character.queue.unshift({
         action: "sitting",
@@ -303,7 +362,7 @@ export class Simulation {
         if (this.walk(character, deltaMs, occupied)) {
           character.arrived = true;
           character.elapsed = 0;
-          character.direction = "down";
+          character.direction = activity.face ?? "down";
           if (activity.gathering) activity.gathering.present++;
           this.enter(character, activity.state, activity.action);
         }
@@ -339,6 +398,7 @@ export class Simulation {
         x: character.x,
         y: character.y,
         ...(moving ? { targetX: character.goal.x, targetY: character.goal.y } : {}),
+        ...(moving && character.current?.carryingTo ? { carryingTo: character.current.carryingTo } : {}),
         action: character.action,
         direction: character.direction,
         animationQueue: character.queue.map((activity) => activity.action),
@@ -386,7 +446,9 @@ export class Simulation {
   private enqueue(character: Character, activity: Activity): void {
     const last = character.queue.at(-1) ?? character.current;
     // Repeats of the same routine action extend what is already shown instead of queueing up.
-    if (last && activity.priority < PRIORITY.high && last.action === activity.action && samePoint(last.place, activity.place)) {
+    // Something others gather for is never folded away: they would wait for it in vain.
+    if (last && activity.priority < PRIORITY.high && !activity.gathering && !last.gathering &&
+      last.action === activity.action && samePoint(last.place, activity.place)) {
       last.count++;
       const shownFor = last === character.current && character.arrived ? character.elapsed : 0;
       last.maxMs = Math.max(last.maxMs, shownFor + activity.maxMs);
@@ -395,18 +457,26 @@ export class Simulation {
 
     // A failure or completion must not wait behind routine animations.
     if (activity.priority >= PRIORITY.high) {
-      character.queue = character.queue.filter((queued) => queued.priority >= PRIORITY.high || queued.place !== null);
+      const routine = (queued: Activity) => queued.priority < PRIORITY.high && queued.place === null;
+      for (const queued of character.queue) if (routine(queued)) this.skip(queued);
+      character.queue = character.queue.filter((queued) => !routine(queued));
     }
-    character.queue.push(activity);
+    if (activity.carryingTo && character.queue[0]?.leave) character.queue.unshift(activity);
+    else character.queue.push(activity);
 
     while (character.queue.length > this.maxQueue) {
       const droppable = character.queue.findIndex((queued) => queued.priority < PRIORITY.high);
       if (droppable === -1) {
-        if (character.queue.length > HARD_QUEUE_LIMIT) character.queue.shift();
+        if (character.queue.length > HARD_QUEUE_LIMIT) this.skip(character.queue.shift());
         break;
       }
-      character.queue.splice(droppable, 1);
+      this.skip(character.queue.splice(droppable, 1)[0]);
     }
+  }
+
+  /** Called for an activity that is dropped before it began: nobody keeps waiting for it to join in. */
+  private skip(activity: Activity | undefined): void {
+    if (activity?.gathering) activity.gathering.expected--;
   }
 
   private begin(character: Character, activity: Activity): void {
@@ -417,6 +487,7 @@ export class Simulation {
     character.arrived = character.x === character.goal.x && character.y === character.goal.y;
     if (character.arrived) {
       if (activity.gathering) activity.gathering.present++;
+      if (activity.face) character.direction = activity.face;
       this.enter(character, activity.state, activity.action);
     } else {
       character.path = null;
@@ -507,6 +578,10 @@ export class Simulation {
     if (target.kind === "meeting") {
       return this.meetingSeats.length > 0 ? (this.meetingSeats[target.slot % this.meetingSeats.length] ?? null) : null;
     }
+    if (target.kind === "bookshelf") {
+      const reader = this.characters.get(behavior.agentId);
+      return reader ? this.shelfFor(reader) : null;
+    }
     const host = this.characters.get(target.agentId);
     if (!host || host.agentId === behavior.agentId) return null;
 
@@ -526,5 +601,48 @@ export class Simulation {
       { x: x + 1, y: y - 1 },
     ].filter((spot) => isWalkable(this.grid, spot.x, spot.y) && !homes.has(`${spot.x},${spot.y}`));
     return spots.find((spot) => !taken.has(`${spot.x},${spot.y}`)) ?? spots[0] ?? null;
+  }
+
+  /**
+   * The tile next to a bookshelf that is the shortest walk from the character's desk, preferring
+   * one nobody else is using or heading to. Null when the office has no bookshelf within reach.
+   */
+  private shelfFor(character: Character): Point | null {
+    // Someone already reading at a shelf keeps its spot.
+    const own = [character.current, ...character.queue].find((activity) => activity?.shelf && activity.place !== null);
+    if (own?.place) return own.place;
+    if (this.shelfSpots.size === 0) return null;
+
+    const { width } = this.grid;
+    const homes = new Set<number>();
+    const taken = new Set<number>();
+    for (const other of this.characters.values()) {
+      if (other === character) continue;
+      homes.add(other.home.y * width + other.home.x);
+      for (const activity of [other.current, ...other.queue]) {
+        if (activity?.place) taken.add(activity.place.y * width + activity.place.x);
+      }
+    }
+
+    // Breadth-first from the desk: the first spot found is the nearest on foot.
+    const queue: Point[] = [character.home];
+    const seen = new Set<number>([character.home.y * width + character.home.x]);
+    let shared: Point | null = null;
+    for (let head = 0; head < queue.length; head++) {
+      const tile = queue[head] as Point;
+      const key = tile.y * width + tile.x;
+      if (this.shelfSpots.has(key) && !homes.has(key)) {
+        if (!taken.has(key)) return tile;
+        shared ??= tile;
+      }
+      for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]] as const) {
+        const next = { x: tile.x + dx, y: tile.y + dy };
+        const nextKey = next.y * width + next.x;
+        if (seen.has(nextKey) || !isWalkable(this.grid, next.x, next.y)) continue;
+        seen.add(nextKey);
+        queue.push(next);
+      }
+    }
+    return shared;
   }
 }

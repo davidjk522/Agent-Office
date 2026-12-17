@@ -38,6 +38,9 @@ describe("classifyRole", () => {
     ["QA", "testing"],
     ["Code Reviewer", "review"],
     ["Test Manager", "management"],
+    ["백엔드 개발자", "development"],
+    ["코드 리뷰어", "review"],
+    ["품질 관리자", "management"],
     ["Illustrator", "general"],
   ])("classifies role %s as %s", (role, category) => {
     expect(classifyRole({ role, name: "x", responsibilities: [] }).category).toBe(category);

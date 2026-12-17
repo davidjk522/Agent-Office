@@ -14,7 +14,7 @@ const isDecor = (type: FurnitureType): type is (typeof DECOR_TYPES)[number] => (
 
 export function OfficePanel() {
   const office = useOfficeStore((state) => state.office);
-  const agentCount = useOfficeStore((state) => state.agents.length);
+  const agentCount = useOfficeStore((state) => state.floorAgents.length);
   const layoutIssues = useOfficeStore((state) => state.layoutIssues);
   const building = useOfficeStore((state) => state.build.active);
   const [confirmReset, setConfirmReset] = useState(false);

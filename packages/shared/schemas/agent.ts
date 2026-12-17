@@ -13,17 +13,34 @@ export const AgentStatusSchema = z.enum(AGENT_STATUSES);
 export const AgentActionSchema = z.enum(AGENT_ACTIONS);
 
 const NameSchema = z.string().trim().min(1, "required").max(80);
+export const JobDescriptionSchema = z.string().trim().max(4000);
 const ColorSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/, "color must look like #a1b2c3");
+
+/** Hair cuts a custom look can have, shortest first. */
+export const HAIR_STYLES = ["bald", "cropped", "short", "bob", "long"] as const;
+export const HairStyleSchema = z.enum(HAIR_STYLES);
+
+/** A look described by its own colors instead of a built-in character, such as one read from a photo. */
+export const CustomLookSchema = z.object({
+  skin: ColorSchema,
+  hair: ColorSchema,
+  hairStyle: HairStyleSchema,
+  shirt: ColorSchema,
+  pants: ColorSchema,
+});
 
 export const AgentAppearanceSchema = z.object({
   characterId: z.string().min(1).max(64),
   color: ColorSchema.optional(),
+  /** Drawn instead of the built-in look of `characterId`; `color` still overrides its shirt. */
+  custom: CustomLookSchema.optional(),
 });
 
 export const AgentSchema = z.object({
   id: IdSchema,
   name: NameSchema,
   role: NameSchema,
+  jobDescription: JobDescriptionSchema.optional(),
   source: AgentSourceSchema,
   parentAgentId: IdSchema.optional(),
   responsibilities: z.array(z.string().trim().min(1).max(200)).max(50),
@@ -42,6 +59,7 @@ export const AgentInputSchema = z.object({
   id: IdSchema,
   name: NameSchema,
   role: NameSchema,
+  jobDescription: JobDescriptionSchema.optional(),
   source: AgentSourceSchema.default("custom"),
   parentAgentId: IdSchema.nullish().transform((value) => value ?? undefined),
   responsibilities: z.array(z.string().trim().min(1).max(200)).max(50).default([]),

@@ -11,6 +11,7 @@ export const FURNITURE_CATEGORIES = [
   "Sofas",
   "Cabinets",
   "Decorations",
+  "Trophies",
 ] as const;
 
 export type FurnitureSpec = {
@@ -52,6 +53,11 @@ export const FURNITURE_CATALOG: Record<FurnitureType, FurnitureSpec> = {
   cabinet: spec("cabinet", "Cabinet", "Cabinets", 1, 1),
   "water-cooler": spec("water-cooler", "Water cooler", "Decorations", 1, 1),
   lamp: spec("lamp", "Floor lamp", "Decorations", 1, 1),
+  coffee: spec("coffee", "Coffee machine", "Decorations", 1, 1),
+  conveyor: spec("conveyor", "Build conveyor", "Decorations", 3, 1),
+  "gold-keyboard": spec("gold-keyboard", "Golden keyboard", "Trophies", 1, 1),
+  "safety-sign": spec("safety-sign", "Safety first", "Trophies", 1, 1),
+  monstera: spec("monstera", "Giant monstera", "Trophies", 1, 1),
   rug: spec("rug", "Rug", "Decorations", 2, 2, { solid: false }),
 };
 

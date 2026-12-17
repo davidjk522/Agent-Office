@@ -1,4 +1,18 @@
 import type { WorkloadSample } from "./workload";
+import type { EngineState } from "./engine";
+export type Capsule = {
+  timestamp: number;
+  commit?: string;
+  branch?: string;
+  markdown?: string;
+  hash?: string;
+  diff?: string;
+  /** The floor (project) this snapshot was taken on. */
+  floor?: number;
+  state: EngineState;
+};
+/** The day's report for one floor, as generated at the end of the working day. */
+export type Briefing = { date: string; floor: number; markdown: string; totalCostUsd: number; commitsCount: number };
 import type {
   AgentConnection,
   AgentEvent,
@@ -18,6 +32,10 @@ export type RuntimeRecords = {
 
 /** Persistence the engine depends on. Implemented by SQLite on disk and by `MemoryStorage`. */
 export interface EngineStorage {
+  saveCapsule(value: Capsule): void;
+  loadCapsule(timestamp: number, commit?: string): Capsule | null;
+  saveBriefing(value: Briefing): void;
+  loadBriefing(date: string, floor: number): Briefing | null;
   loadSnapshot(): OfficeSnapshot | null;
   saveSnapshot(snapshot: OfficeSnapshot): void;
   loadRuntime(): RuntimeRecords;
@@ -44,6 +62,14 @@ export interface EngineStorage {
 
 /** Keeps everything in memory. Used in tests and when the database cannot be opened. */
 export class MemoryStorage implements EngineStorage {
+  private capsules: Capsule[] = [];
+  private briefings = new Map<string, Briefing>();
+  saveBriefing(value: Briefing) { this.briefings.set(`${value.date}:${value.floor}`, { ...value }); }
+  loadBriefing(date: string, floor: number) { return this.briefings.get(`${date}:${floor}`) ?? null; }
+  saveCapsule(value: Capsule) { this.capsules.push(structuredClone(value)); }
+  loadCapsule(timestamp: number, commit?: string) {
+    return this.capsules.slice().reverse().find((item) => item.timestamp <= timestamp && (!commit || item.commit === commit)) ?? null;
+  }
   private snapshot: OfficeSnapshot | null = null;
   private runtime: RuntimeRecords = { sessions: [], tasks: [], connections: [] };
   private settings: Partial<Settings> = {};
@@ -129,6 +155,7 @@ export class MemoryStorage implements EngineStorage {
   }
 
   pruneEvents(olderThan: number, maxCount: number): number {
+    this.capsules = this.capsules.filter((snapshot) => snapshot.timestamp >= olderThan);
     const before = this.events.length;
     this.events = this.events.filter((event) => event.timestamp >= olderThan);
     if (this.events.length > maxCount) this.events = this.events.slice(this.events.length - maxCount);
@@ -136,6 +163,7 @@ export class MemoryStorage implements EngineStorage {
   }
 
   clearEvents(): void {
+    this.capsules = [];
     this.events = [];
   }
 }

@@ -1,0 +1,105 @@
+html:has(.ambient-widget),
+body:has(.ambient-widget) {
+  background: transparent;
+  color-scheme: normal;
+}
+
+.ambient-widget {
+  display: grid;
+  height: 100%;
+  padding: 0 2px 3px;
+  pointer-events: none;
+  user-select: none;
+}
+
+.ambient-cell {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: end;
+  position: relative;
+}
+
+.ambient-cell img {
+  image-rendering: pixelated;
+  width: 100%;
+}
+
+.ambient-cell span {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  background: var(--ink);
+  font-size: 11px;
+  padding: 1px 4px;
+}
+
+.ambient-widget button {
+  pointer-events: auto;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+  position: relative;
+}
+
+.ambient-widget .ambient-avatar {
+  background: transparent;
+  filter: drop-shadow(0 1px 1px #211828);
+}
+
+.ambient-widget .ambient-avatar:hover {
+  background: transparent;
+  filter: drop-shadow(0 0 2px var(--accent));
+}
+
+.ambient-avatar::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 30%;
+  aspect-ratio: 1;
+  background: #9aa5b1;
+  box-shadow: 0 0 0 1px var(--ink);
+}
+
+.ambient-avatar[data-status="error"]::after { background: #ff7065; }
+.ambient-avatar[data-status="completed"]::after { background: #73bfff; }
+.ambient-avatar[data-status="waiting"]::after { background: var(--accent); }
+.ambient-avatar[data-status="working"]::after { background: #5ae27b; }
+.ambient-avatar[data-status="unknown"]::after { background: #cbb4ee; }
+.ambient-avatar[data-status="offline"] { opacity: 0.55; }
+
+.ambient-avatar strong {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  font-size: 10px;
+  color: var(--accent);
+  background: var(--ink);
+}
+
+.ambient-widget .ambient-approval {
+  background: var(--accent);
+  color: var(--ink);
+  font-weight: bold;
+  box-shadow: 0 0 0 1px var(--ink);
+  padding: 1px 5px;
+  margin-bottom: 3px;
+  min-width: 10px;
+}
+
+.ambient-widget .ambient-approval:hover {
+  background: var(--text);
+}
+
+.ambient-widget .ambient-desk {
+  position: relative;
+  width: 112px;
+  height: 72px;
+  object-fit: contain;
+  margin-top: -30px;
+  margin-left: 48px;
+}

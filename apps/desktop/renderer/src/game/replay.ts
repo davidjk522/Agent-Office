@@ -1,4 +1,8 @@
-import { interactionOf } from "@agent-office/core";
+import {
+  account, EMPTY_RACK, interactionOf, localDay, reduceBugs, reduceLocks, reduceOnboarding, reducePipeline, reduceRack, reduceSignal,
+  type AgentSignal, type BugMonster, type Capsule, type FileLock, type OpenCalls, type Pipeline, type Rack, type Usage, type Worktree,
+} from "@agent-office/core";
+import { transients } from "./transients";
 import type { AgentEvent } from "@agent-office/shared";
 import { activeLinks } from "./links";
 import { simulation } from "./simulation";
@@ -35,6 +39,15 @@ class ReplayController {
   private playing = false;
   private speed = 4;
   private lastNotified = 0;
+  commits: AgentEvent[] = [];
+  signals: Record<string, AgentSignal> = {};
+  usage: Usage = { day: "", totals: {} };
+  worktrees: Worktree[] = [];
+  locks: FileLock[] = [];
+  pipeline: Pipeline | null = null;
+  bugs: BugMonster[] = [];
+  rack: Rack = EMPTY_RACK;
+  private readonly calls: OpenCalls = new Map();
   private listener: ((status: ReplayStatus | null) => void) | null = null;
 
   get active(): boolean {
@@ -48,9 +61,11 @@ class ReplayController {
   start(events: AgentEvent[]): void {
     if (events.length === 0) return;
     this.events = events;
+    this.commits = events.filter((event) => event.type === "git.commit" && event.gitCommitHash);
     this.index = 0;
     this.clock = (events[0] as AgentEvent).timestamp - LEAD_IN_MS;
     this.playing = true;
+    this.resetTelemetry();
     simulation.reset("unknown");
     activeLinks.clear();
     this.notify(true);
@@ -58,7 +73,9 @@ class ReplayController {
 
   stop(): void {
     this.events = [];
+    this.commits = [];
     this.playing = false;
+    this.resetTelemetry();
     activeLinks.clear();
     this.listener?.(null);
   }
@@ -76,6 +93,32 @@ class ReplayController {
     this.notify(true);
   }
 
+  restore(capsule: Capsule, marker: AgentEvent): void {
+    if (!this.active) return;
+    this.playing = false;
+    this.clock = marker.timestamp;
+    this.index = 0;
+    activeLinks.clear();
+    simulation.sync(capsule.state.office, capsule.state.agents.filter((agent) => (capsule.state.agentFloors?.[agent.id] ?? 1) === (capsule.state.floor ?? 1)));
+    simulation.reset();
+    this.signals = { ...capsule.state.signals };
+    this.usage = structuredClone(capsule.state.usage);
+    this.worktrees = capsule.state.worktrees;
+    // Snapshots saved by an earlier version do not have these.
+    this.locks = capsule.state.locks ?? [];
+    this.pipeline = capsule.state.pipeline ?? null;
+    this.bugs = capsule.state.bugs ?? [];
+    // What the computer was doing then is not what it is doing now; only the run is kept.
+    this.rack = capsule.state.rack ?? EMPTY_RACK;
+    this.calls.clear();
+    for (const event of this.events) {
+      if (event.timestamp > marker.timestamp) break;
+      this.index++;
+      if (event.timestamp > capsule.timestamp) this.play(event);
+    }
+    this.notify(true);
+  }
+
   /** Jumps to a point in the history, given as a fraction of its length. */
   seek(fraction: number): void {
     if (!this.active) return;
@@ -84,8 +127,9 @@ class ReplayController {
     // Statuses at the target come from everything before it; animations start fresh.
     simulation.reset("unknown");
     this.index = 0;
+    this.resetTelemetry();
     while (this.index < this.events.length && (this.events[this.index] as AgentEvent).timestamp < target) {
-      simulation.handleEvent(this.events[this.index++] as AgentEvent);
+      this.apply(this.events[this.index++] as AgentEvent);
     }
     simulation.reset();
     activeLinks.clear();
@@ -127,8 +171,51 @@ class ReplayController {
     };
   }
 
-  private play(event: AgentEvent): void {
+  private resetTelemetry() {
+    this.signals = {};
+    this.usage = { day: "", totals: {} };
+    this.worktrees = [];
+    this.locks = [];
+    this.pipeline = null;
+    this.bugs = [];
+    this.rack = EMPTY_RACK;
+    this.calls.clear();
+    transients.clear();
+  }
+
+  private apply(event: AgentEvent) {
     simulation.handleEvent(event);
+    this.locks = reduceLocks(this.locks, event).locks;
+    this.pipeline = reducePipeline(this.pipeline, event);
+    // From what was stored: with event details off, a failure's text is not there to tell bugs apart.
+    this.bugs = reduceBugs(this.bugs, event, this.calls).bugs;
+    this.rack = reduceRack(this.rack, event);
+    const day = localDay(event.timestamp);
+    if (this.usage.day !== day) this.usage = { day, totals: this.usage.totals };
+    account(this.usage, event);
+    const { agentId, payload } = event;
+    if (agentId) {
+      const signal = reduceSignal(this.signals[agentId] ?? {}, event);
+      const onboarding = reduceOnboarding(signal.onboarding, event).state;
+      if (onboarding) signal.onboarding = onboarding;
+      else delete signal.onboarding;
+      this.signals[agentId] = signal;
+      if ((event.type === "handoff" || event.type === "agent.message.sent") && typeof payload.toAgentId === "string") {
+        this.signals[payload.toAgentId] = { ...this.signals[payload.toAgentId], handoff: event };
+      }
+    }
+    if ((event.type === "git.conflict" || event.type === "git.resolved") && typeof payload.branch === "string") {
+      const conflict = event.type === "git.conflict";
+      this.worktrees = this.worktrees.filter((tree) => tree.branch !== payload.branch);
+      if (conflict) this.worktrees.push({ branch: payload.branch, path: "", conflict });
+      for (const [id, signal] of Object.entries(this.signals)) {
+        if (signal.branch === payload.branch) this.signals[id] = { ...signal, conflict };
+      }
+    }
+  }
+
+  private play(event: AgentEvent): void {
+    this.apply(event);
     const interaction = interactionOf(event);
     if (!interaction) return;
     for (const to of interaction.to) {

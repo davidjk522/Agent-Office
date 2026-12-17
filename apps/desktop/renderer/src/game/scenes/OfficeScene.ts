@@ -3,6 +3,7 @@ import type { CharacterView } from "@agent-office/core";
 import { TILE_SIZE, type Agent, type AgentWorkload, type Bounds, type Office, type Room } from "@agent-office/shared";
 import type { SpriteAtlas } from "../assets/atlas";
 import { CharacterSprite } from "../entities/CharacterSprite";
+import { SignalsLayer } from "../SignalsLayer";
 import { EnvironmentRenderer } from "../environment/EnvironmentRenderer";
 import { LINK_TTL_MS, type Link } from "../links";
 
@@ -29,6 +30,7 @@ export class OfficeScene extends Container {
   readonly pixelHeight: number;
   /** Drawn above the entities; cleared and redrawn by the canvas each frame. */
   readonly overlay = new Graphics();
+  readonly signalLayer = new SignalsLayer();
   /** The surroundings: ground, windows, darkness and weather. */
   readonly environment: EnvironmentRenderer;
   private readonly entities = new Container();
@@ -50,6 +52,10 @@ export class OfficeScene extends Container {
     // Signs sit under the characters so name tags and action bubbles are never hidden by them.
     // Darkness covers the furniture and characters; weather is drawn outside the building only.
     this.addChild(lighting.ground, background, lighting.windows, signs, this.entities, lighting.darkness, this.overlay, weather.view, this.ghost);
+    this.signalLayer.eventMode = "none";
+    this.addChild(this.signalLayer);
+    this.signalLayer.labels.eventMode = "none";
+    this.addChild(this.signalLayer.labels);
     // Under an interactive stage, anything drawn above the characters would swallow clicks meant
     // for them (the darkness covers the whole office at night), so these layers ignore the pointer.
     for (const layer of [lighting.darkness, this.overlay, weather.view, this.ghost, signs, lighting.windows]) layer.eventMode = "none";
@@ -129,6 +135,7 @@ export class OfficeScene extends Container {
    * now and fade out; the hierarchy connects desks and does not move.
    */
   drawOverlay(links: readonly Link[], hierarchy: readonly Agent[] | null, views: readonly CharacterView[], nowMs: number): void {
+    this.signalLayer.drawSignals(this.office, views, nowMs);
     const g = this.overlay;
     g.clear();
 
@@ -238,6 +245,7 @@ export class OfficeScene extends Container {
       resolution: 6,
     });
     label.anchor.set(0.5);
+    if (label.width > room.bounds.width * T - 12) label.scale.set((room.bounds.width * T - 12) / label.width);
     const width = label.width + 8;
     const plate = new Graphics()
       .rect(-width / 2, -6, width, 12)

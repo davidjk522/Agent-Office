@@ -36,9 +36,17 @@ agent id it gives:
 - `reportTaskStarted({ agentId, taskId, description })`
 - `reportTaskCompleted({ agentId, taskId, summary? })`
 - `reportDelegation({ fromAgentId, toAgentId, taskId })`
+- `reportUsage({ agentId, contextUsageRatio?, tokensUsedSession?, estimatedCostUsd? })`
+- `requestApproval({ agentId, requestId, summary, command?, filePath?, diff? })`
+- `checkAssignedTasks({ agentId, supports? })` (comma-separated capabilities; default `assignTask`)
+- `reportCommandStatus({ commandId, status, message? })`
 
 Agents only use these if they are asked to, for example in your custom instructions. The tools
-see only what the agent passes to them.
+see only what the agent passes to them and the supplied workspace/session metadata. The first
+workspace folder's filesystem path enables worktree mapping. Requesting approval does not grant
+permission: the agent must poll with `resolveApproval` and check the decision and request ID.
+The desktop's terminal link opens the VS Code terminal panel via the extension URI handler;
+it does not send keystrokes or identify which terminal owns an external process.
 
 ## Settings
 

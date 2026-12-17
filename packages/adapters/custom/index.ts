@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   AgentEventTypeSchema,
+  AgentEventSchema,
   EVENT_CONFIDENCES,
   IdSchema,
   type AdapterResult,
@@ -12,6 +13,7 @@ import {
 export const CustomEventSchema = z.object({
   /** Optional unique id; events repeating an id are ignored. */
   id: z.string().min(1).max(128).optional(),
+  gitCommitHash: AgentEventSchema.shape.gitCommitHash,
   sourceSessionId: z.string().min(1).max(128).default("custom"),
   agentId: IdSchema.optional(),
   taskId: z.string().min(1).max(128).optional(),
@@ -50,6 +52,7 @@ export function createCustomAdapter(): EventAdapter {
       const items: NormalizedEvent[] = events.map((event) => ({
         event: {
           ...(event.id !== undefined ? { id: event.id } : {}),
+          ...(event.gitCommitHash ? { gitCommitHash: event.gitCommitHash } : {}),
           source: "custom",
           sourceSessionId: event.sourceSessionId,
           ...(event.agentId !== undefined ? { agentId: event.agentId } : {}),

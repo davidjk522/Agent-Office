@@ -101,6 +101,98 @@ agent is known before its events arrive) and only includes the office when the l
   therefore needs no reconfiguration anywhere.
 - `/stream` replays stored events from `?since=` so a reconnecting client can catch up.
 
+## The working floor (locks, checks, reviews, interior)
+
+- `packages/core/workfloor.ts` holds pure reducers shared by the engine and the replay: file
+  locks and the last build/test run are derived from the same tool events as everything else,
+  read before the payload is redacted, so they also work with event details off (the paths
+  and the command then exist in memory only and are left out of snapshots).
+- A lock lasts from an edit tool's start to its end, as specified; the tape lingers 1.5 s in
+  the renderer so that a millisecond edit can be seen. The engine derives
+  `file.lock.contended` and `file.lock.released` itself and delivers them after the event that
+  caused them. Nothing is emitted for an uncontended edit: one event per edit would only
+  double the feed. A lock whose end is never reported expires after ten minutes.
+- Holding an edit back is only possible where a permission request exists to hold: Claude Code
+  sessions the app runs, in ask mode. The request is simply not surfaced until the file is free.
+  Observed sessions and "edit without asking" sessions are shown, not stopped.
+- A reviewer's verdict is inferred only from a finished check run by an agent whose role
+  classifies as review or testing, and is stored with `confidence: "inferred"`. The author is
+  whoever last handed work to that agent; without a handoff there is no author and no guess.
+- Counts on the conveyor are line counts of pass/fail markers in the run's output. Hooks send
+  the two integers, not the output. Without output the conveyor still shows running, passed or
+  failed from the exit status, with zero boxes.
+- "Run again here" spawns the stored command through a shell in the connected project (or the
+  worktree of the agent that ran it). It refuses when no project is connected, and the command
+  sent by the window must equal the one in the engine, so only what the user was shown can run.
+- The interior is a scan, not events: `surveyProject` looks for known build files and counts
+  `TODO`/`FIXME` as whole words with `git grep` over tracked files (no repository, no count,
+  cleanliness "NORMAL"). It reruns when HEAD or a build file's modification time changes.
+  Props and dirt are drawn as an overlay, not furniture, so they never touch the saved layout.
+
+## GitHub mailbox
+
+- Mail exists only because `gh` listed it, and assigning records only "given to agent X". The
+  brief is always shown and editable before sending, and the dialog states the delivery route;
+  if the agent's capability changes in between, the send is refused rather than rerouted.
+- GitHub text is treated as untrusted: secrets are redacted, hidden HTML comments removed, and
+  `@word` wrapped in a code span so `CLAUDE.md` cannot import a file from it.
+- Read and assigned state is kept for the connected project only. With event details off, only
+  ids and that state are saved, not the mail's text.
+
+## Custom looks from a photo
+
+- Custom looks are parameters, not images. `appearance.custom` (skin, hair, hair style, shirt,
+  trousers) feeds the same procedural painter as the eight built-in looks, so a custom character
+  has the same size, directions and walk frames, and textures are cached per distinct look.
+- There is no face detection: the user marks the face and colors are measured at fixed places
+  around it, each as the dominant cluster of its region. A part that cannot be measured is
+  reported and left unchanged rather than guessed. The photo never leaves the renderer.
+- SQLite schema version 6 adds `agents.custom_look`.
+
+## Floors (one per project)
+
+- There is one engine. A floor is a record inside it holding what belongs to one project:
+  office layout, characters, worktrees, interior, last check, rack. Agents, signals, locks and
+  bugs stay global, with a map from agent to floor, so nothing about an agent is lost when it
+  changes floors and commands, approvals and statistics work across the building.
+- `getState()` returns the floor on show plus `floor`, `floors` and `agentFloors`; the renderer
+  gives the simulation and the canvas only that floor's agents. Events are stamped with
+  `floorNumber` (omitted on floor 1, so existing data reads as floor 1) and the renderer acts
+  out only the events of the floor on show.
+- An agent is placed by its workspace folder: the deepest matching project root or worktree
+  wins. `engine.view(n)` is a facade bound to one floor, and `Building` gives every floor its
+  own `ProjectBridge`, `Mailbox` and `BriefingService` on that facade with cache keys prefixed
+  `floor<n>:`. Those services therefore did not have to learn about floors.
+- Floor 1 is still the office saved in the snapshot tables; the other floors' layouts are
+  kept in the cache entry `floors`. Offices are regenerated only when somebody changed floors
+  or a floor has no layout yet, so a restart does not move the layout version.
+- The alarm is derived, not stored: an approval waiting, a worktree in conflict or an agent in
+  the error state on that floor. The elevator shows it only for floors that are not on show.
+- SQLite schema version 7 adds `floor_number` to `agent_events` and `office_snapshots`, and the
+  `daily_briefings` table.
+
+## Rack, onboarding, bugs and briefing
+
+- All four are pure reducers over the same events (`rack.ts`, `onboarding.ts`, `bugs.ts`) or a
+  report built from stored events and Git (`electron/briefing.ts`); the replay runs the same
+  reducers over stored events.
+- Progress is parsed where the output already is (the hook, the app's own Claude runner, the
+  office-run check). Only a percentage and a label built from a fixed vocabulary of metric
+  names cross that boundary, and the engine re-parses any label it is sent, so a source cannot
+  use it to pass free text into the event log.
+- Hardware is measured by the desktop app (`os.cpus()` deltas, `nvidia-smi`) and is the same
+  on every floor. While nothing runs, changes under five points are not pushed to the window.
+- Onboarding judges only sessions whose start was seen and that are not resumed, and counts a
+  document when its read succeeded. The spec's warning is a sign and a Feed line; nothing is
+  blocked.
+- A bug's identity is agent plus normalized first error line; it is resolved by a successful
+  run of the same command, never by an unrelated success. Simulated events create none. The
+  helper for a bug that came back three times is a reviewer, else a manager, on the same floor.
+- The briefing's working time is the engine's observed time per day, kept in a small ledger so
+  that agents removed before the report still appear. Nothing in it is estimated; what was not
+  observed is written as not observed. The "report on the user's desk" of the spec is a sheet
+  at the time clock, since the user has no desk in the office.
+
 ## Claude Code integration
 
 - Hook names and input fields were checked against https://code.claude.com/docs/en/hooks.
@@ -115,6 +207,32 @@ agent is known before its events arrive) and only includes the office when the l
 - `StopFailure` is mapped to `task.failed` in addition to the hooks listed in the specification.
 - Deliveries are deduplicated by `tool_use_id` where there is one; hooks that can legitimately
   repeat are only deduplicated for 1.5 seconds.
+
+## Claude Code sessions run by the app
+
+- `ClaudeRunner` (main process) starts the installed CLI with `-p --input-format stream-json
+  --output-format stream-json`, one process per character, in a folder chosen through the
+  native dialog. The app does not bundle Claude Code or handle credentials: the CLI uses the
+  account it is signed in to. The message shapes were captured from Claude Code 2.1.314.
+- What the CLI prints becomes ordinary events under the character's own id (source
+  `claude-code`), so every existing view works unchanged. A `Task` call gets a temporary
+  character reporting to it.
+- Control goes the other way through the existing command queue: the runner polls it like any
+  external agent, which is also how the character gains its capabilities. So a command is
+  still only `completed` when Claude Code's own result says so, and the lounge animation still
+  waits for the process to be suspended. `adapterFor` lets a session the app runs take
+  commands even when the character's source is `claude-code`.
+- One message is given to the CLI at a time; the rest wait in the runner by priority. That
+  keeps one result per request, which the CLI does not guarantee for messages sent mid-turn.
+- Permission requests (`--permission-prompt-tool stdio`) become `approval.required` with a real
+  answer. A rejected or interrupted tool call is closed as `skipped`, not as a failure: the
+  user saying no is not an error. Tool calls of these sessions are marked `gated`, so they do
+  not also raise the observe-only risk warning.
+- The session's hooks would report it a second time as a discovered stranger. They are skipped
+  through `AGENT_OFFICE_MANAGED` in the hook script and, for an older installed script, by
+  session id in the host.
+- The conversation is held in memory in the main process and pushed to the window; it is not
+  written to the database. Pause uses the same child-only suspend as the terminal launcher.
 
 ## VS Code and Copilot
 
@@ -142,8 +260,10 @@ agent is known before its events arrive) and only includes the office when the l
 - Payloads are sanitized in the engine, whatever the source: only flat values are kept, strings
   are shortened and redacted (API keys, tokens, passwords in assignments and flags, bearer
   headers, URL credentials, private keys).
-- With "Store event details" off, only structural fields (tool name, agent ids, event kind) are
-  stored.
+- With "Store event details" off, new event payloads retain structural fields and numeric
+  telemetry, not command text, stack traces or messages. Connected project paths and office
+  configuration are separate local state. With details enabled, project snapshots deliberately
+  include unredacted `CLAUDE.md` and bounded, filtered diffs. Disconnecting is not deletion.
 
 ## Artwork is behind `SpriteAtlas`
 
@@ -210,6 +330,26 @@ character's position separate from its agent's state.
   arrive, which is the same path as any other activity.
 - Priority can be changed and a task withdrawn only before the agent has picked it up; after
   that Agent Office has no way to enforce either.
+- An observed tool warning never authorizes a command. An explicit approval request needs an
+  active listener and a matching request ID. Superseded decisions are withdrawn before pickup.
+  Only completed acknowledgments generate the corresponding approval or pause/resume transition.
+  The managed launcher owns its direct child, not an arbitrary PID received in an event.
+
+## Project bridge, history and widgets
+
+- The native folder picker is the boundary for shared context and local Git inspection. It is
+  independent of per-character instruction links. Both editors use the same guarded temporary
+  file replacement. Git is invoked without a shell. Worktree lookup uses the longest matching
+  directory, retaining Windows path aliases. Only a workspace match supplies an agent's HEAD.
+- SQLite schema v5 extends `agent_events` instead of duplicating the event log. `office_snapshots`
+  stores engine state and optional instruction text, hash and diff. Commit markers retrieve the
+  latest matching snapshot at or before the event; simulation and telemetry replay independently
+  of incoming live updates. Animation positions are reconstructed, not screen recordings.
+- Context and spending come from reports, not workload. The daily meter adds deltas per source,
+  session and agent. Neither visual power saving nor character movement can stop execution.
+- The ambient BrowserWindow gets a display-only projection, not a second engine or command
+  connection. Widget clicks return to live mode in the main window. Web Audio is opt-in;
+  Windows quiet detection uses local indicators only and does not record audio.
 
 ## Workload
 
@@ -242,3 +382,16 @@ character's position separate from its agent's state.
 - Layers drawn above the characters have `eventMode = "none"`. Under an interactive stage,
   PixiJS lets any object on top take a click, and the darkness layer covers the whole office at
   night; this was found by running the tests at night.
+
+## Character concepts
+
+- A concept changes only what the atlas draws for a `characterId`. Agents store nothing new, so
+  switching back is lossless and every agent, discovered ones included, has a character in each.
+- Concepts live in `character-concepts.json`, not in the engine settings: settings are copied into
+  every state push and every stored snapshot, and sprites would bloat both.
+- Characters from a picture are made locally with plain image processing (background flood fill
+  from the edge, connected figures, reduced colors), not by a model: it is free, works offline and
+  keeps pictures on the machine. The cost is that other views are derived from the front.
+- Sprites are indexed pixels in text, so they can be validated strictly and drawn synchronously
+  by the same paint function as the rest of the art. They are 32x48, twice the office's density,
+  because faces are not recognizable at 16x24.

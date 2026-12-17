@@ -2,6 +2,10 @@ import { useEffect, useState } from "react";
 import type { MockTrigger } from "@agent-office/core";
 import type { ClaudeStatus } from "../../../electron/ipc/channels";
 import { EnvironmentSettings } from "./environment/EnvironmentSettings";
+import { ProjectSettings } from "./Interactions";
+import { BriefingSettings } from "./Briefing";
+import { BuildingSettings } from "./Elevator";
+import { AmbientControls } from "../ambient/Ambient";
 import { useOfficeStore } from "../store/officeStore";
 
 const TRIGGERS: ReadonlyArray<readonly [MockTrigger, string]> = [
@@ -159,8 +163,9 @@ function PrivacySection() {
         Store event details (file paths, commands, messages)
       </label>
       <p className="hint">
-        Details are redacted for credentials before they are stored. With this off, only what happened and which tool
-        was used is kept. Everything stays on this computer.
+        Event text and diffs are filtered for common credentials. Connected projects also save the full, unredacted
+        CLAUDE.md locally. Turn this off to omit text and diffs from new history. Office layouts, project paths,
+        Git revisions and usage metrics are still saved.
       </p>
       <label className="inline-field">
         Keep events for
@@ -265,7 +270,11 @@ export function SetupPanel() {
   return (
     <div className="stack">
       <IntegrationSection />
+      <BuildingSettings />
+      <ProjectSettings />
+      <BriefingSettings />
       <EnvironmentSettings />
+      <AmbientControls />
       <MockSection />
       <WorkloadSettings />
       <PrivacySection />
